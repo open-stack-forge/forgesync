@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=ForgeSync
+GenericName=Cloud folder sync
+Comment=Two-way folder sync for Google Drive, OneDrive, and SharePoint
+Exec=forgesync
+Icon=forgesync
+Terminal=false
+Categories=Network;FileTransfer;Qt;
+Keywords=sync;drive;onedrive;sharepoint;
+StartupNotify=true

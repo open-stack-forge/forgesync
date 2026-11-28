@@ -1,2 +1,134 @@
-# forgesync
-ForgeSync: free open-source Google Drive and OneDrive sync for Linux
+# ForgeSync
+
+ForgeSync is a free, open-source Linux desktop app that keeps a local folder in step with Google Drive, OneDrive, or a SharePoint document library. It is a two-way sync client: edits on either side are copied to the other. The window is a PySide6 (Qt) application. [rclone](https://rclone.org/) does the sign-in and the file transfer, using `rclone bisync` for two-way sync.
+
+The screenshot below is rendered offscreen with sample accounts, not a live cloud.
+
+![ForgeSync window](docs/screenshot.png)
+
+## Features
+
+- Add and remove more than one account.
+- Google Drive, OneDrive Personal, OneDrive for Business (work or school), and SharePoint document libraries.
+- After a Microsoft sign-in, choose your own OneDrive or a SharePoint site. Search for the site by name or paste its URL, then pick one or more libraries. Each library is its own sync entry, with its own local folder, `drive_id`, and `drive_type` (`personal`, `business`, or `documentLibrary`).
+- A folder tree with checkboxes. Leave “Sync the entire drive” on, or turn it off and check the remote folders to include.
+- Manual sync, and a repeating sync after the first run (15 minutes by default).
+- Conflicts are kept as two copies and listed in the window. The other copy’s name ends with `forgesync-local` or `forgesync-cloud`.
+- A system tray menu with status, recent activity, pause or resume, opening a local folder, and quit.
+- An activity feed for sync status.
+- Settings in `~/.config/forgesync` (or `$XDG_CONFIG_HOME/forgesync`).
+- A login autostart entry when you ask for one.
+- A clear message, with an install command, when rclone is missing or older than 1.66.
+
+## Requirements
+
+- Linux desktop with Python 3.10 or newer.
+- rclone **1.66 or newer** on `PATH`. Two-way sync and the conflict-copy flags need that version.
+- A browser for the OAuth sign-in rclone opens.
+- A desktop tray (StatusNotifier / AppIndicator) if you want the tray icon. The window still works without one.
+
+PySide6 is installed with ForgeSync. rclone is a separate program.
+
+## Install
+
+```bash
+git clone https://github.com/open-stack-forge/forgesync.git
+cd forgesync
+./scripts/install.sh
+```
+
+The script installs the Python package for your user and copies the desktop entry and icon into `~/.local`. `~/.local/bin` needs to be on `PATH`.
+
+You can also install the package alone:
+
+```bash
+python3 -m pip install --user .
+```
+
+rclone itself is not bundled. Examples:
+
+```bash
+sudo apt install rclone      # Debian, Ubuntu, and derivatives
+sudo dnf install rclone      # Fedora
+sudo pacman -S rclone        # Arch Linux
+```
+
+Or follow https://rclone.org/install/ . Check with `rclone version`.
+
+## Usage
+
+Start ForgeSync from the application menu or with `forgesync`. `forgesync --minimized` starts in the tray when the desktop has one. Closing the window hides it while the tray is running; Quit in the tray menu exits.
+
+1. Choose **Add account**.
+2. Pick **Google Drive** or **Microsoft OneDrive and SharePoint**.
+3. Choose a display name and a local folder. The folder is created when a sync starts. ForgeSync does not delete that folder when you remove the account.
+4. Sign in. If the browser does not open, use **Open sign-in page**, or paste the JSON token rclone prints.
+5. For Microsoft, choose **My OneDrive** or **A SharePoint site**.
+   - My OneDrive lists personal and work drives for that sign-in.
+   - A SharePoint site can be found by name or by pasting a URL such as `https://contoso.sharepoint.com/sites/example`. Then pick one or more libraries. Each checked library gets its own local folder.
+   - If listing fails, paste a drive ID and choose `personal`, `business`, or `documentLibrary`. An optional tenant URL is there for the non-admin business setup described in the rclone OneDrive docs.
+6. Leave **Run the first sync after adding** checked, or press **Sync now** later. Until that first run, the timer does not sync the account.
+7. On **Folders**, turn off **Sync the entire drive** to check individual remote folders. A checked folder includes everything inside it. Changing the selection after the first successful sync requires a baseline repair on the next run.
+8. **Pause syncing** stops new runs and asks a running rclone process to stop. **Resume syncing** allows them again. An account can also be paused on its own from **Settings**.
+
+Preferences hold the interval (1–1440 minutes), launch at login, an explicit rclone path, an optional bandwidth limit, and optional Google or Microsoft OAuth client credentials.
+
+OAuth refresh tokens stay in rclone’s own config (`~/.config/rclone/rclone.conf`). ForgeSync’s config stores account names, folders, drive ids, and drive types, not the access token.
+
+## How sync works
+
+The first successful run, and any **Repair baseline**, uses `rclone bisync --resync-mode newer`. Files that exist on only one side are copied to the other. Where the same path differs on both sides, the newer file replaces the older one. Conflict renaming is not used during that repair.
+
+Later runs omit the repair flag. If a file changed on both sides since the previous run, rclone keeps both copies. With ForgeSync’s settings the names end in `.forgesync-local` (the local copy) and `.forgesync-cloud` (the cloud copy). The activity area lists those paths. ForgeSync does not merge the contents of the two files; delete the copy you do not want and keep the other under the original name.
+
+Selective folders are passed to bisync with a filters file under `~/.config/forgesync/work/<account>/`. rclone requires a repair run when that filter set changes, so that a narrower selection is not mistaken for a mass delete.
+
+Google Drive sync passes `--drive-skip-gdocs`, so Docs, Sheets, and Slides are left out. They are not ordinary files.
+
+## Work and school tenants
+
+Many Microsoft 365 tenants block a third-party application until an administrator grants consent. Searching SharePoint sites needs the Microsoft Graph permission **Sites.Read.All**. OneDrive for Business can also fail until an admin approves the application, especially when ForgeSync is using rclone’s shared client id or an unverified publisher.
+
+What you can do:
+
+- Ask a tenant admin to grant consent for the application, including `Sites.Read.All` if you need site search.
+- Register an application in your own tenant (see the rclone OneDrive documentation), then put its client id and secret in Preferences or in the add-account form. A single-tenant registration often needs the tenant’s authorize and token URLs; v1 stores the client id and secret and otherwise uses rclone’s default endpoints.
+- If you already know the library’s drive id, paste it and set the drive type to `business` or `documentLibrary`. rclone can also use a SharePoint tenant URL to reach a business drive without Graph admin consent; that URL has an optional field in the add-account form.
+
+A personal Microsoft account does not go through this tenant approval step.
+
+## Develop
+
+```bash
+python3 -m pip install -e ".[dev]"
+QT_QPA_PLATFORM=offscreen pytest
+```
+
+The tests cover configuration, Microsoft drive types, SharePoint path and command building, bisync arguments, log parsing, the scheduler, and an offscreen window. They do not sign in to Google or Microsoft.
+
+Regenerate the sample screenshot with:
+
+```bash
+QT_QPA_PLATFORM=offscreen python3 scripts/render_screenshot.py
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+rclone is a separate project under the MIT license. PySide6 is the Qt for Python binding and is available under the LGPL and GPL; ForgeSync runs it as a library and does not combine its source into this tree.
+
+## Known limits
+
+- This is a folder copy, not a network drive. Files take local disk space.
+- There is no live file watcher in v1. Sync is manual, or on the timer after you have started the account once. One account runs at a time.
+- The first sync and every repair can overwrite the older of two differing copies. Read the repair prompt before using it on a folder that already has different files on each side.
+- Pause terminates the running rclone process. A file that was mid-copy is retried later. An interrupted first baseline may need **Repair baseline**.
+- Each SharePoint library is a separate rclone remote with its own copy of the refresh token. Microsoft sometimes rotates refresh tokens, so signing in again may be required on the other libraries from that account.
+- Changing which folders are included forces a baseline repair. That is rclone’s protection against treating excluded files as deletions.
+- Google’s shared OAuth client used by rclone was scheduled to stop working during 2026. If Google sign-in fails, create your own OAuth client and set the id and secret in Preferences. The same applies if a tenant rejects rclone’s shared Microsoft client.
+- The tray icon depends on the desktop session. Some Wayland setups do not show a tray.
+- Google Docs, Sheets, and Slides are skipped.
+- SharePoint can return “item not found” when replacing some Office files. That behavior comes from the service and rclone’s OneDrive backend; v1 does not add a backup directory for it.
+- Personal Vault, Files On-Demand placeholders, sensitivity labels, and shared-drive pickers beyond the drive id you select are not specially handled.
+- Continuous integration does not connect to Google or Microsoft. Live sign-in should be checked on a machine with a browser.
