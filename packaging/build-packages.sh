@@ -24,12 +24,27 @@ case "$ARCH" in
 esac
 
 rm -rf "$PAYLOAD"
-mkdir -p "$PAYLOAD/opt/forgesync/lib" "$PAYLOAD/usr/bin" "$PAYLOAD/usr/share/applications" \
-  "$PAYLOAD/usr/share/icons/hicolor/scalable/apps" "$DIST"
+mkdir -p "$PAYLOAD/opt/forgesync/lib" "$PAYLOAD/opt/forgesync/share/doc/licenses" \
+  "$PAYLOAD/usr/bin" "$PAYLOAD/usr/share/applications" \
+  "$PAYLOAD/usr/share/icons/hicolor/scalable/apps" \
+  "$PAYLOAD/usr/share/doc/forgesync/licenses" "$DIST"
 
 python3 -m pip install --disable-pip-version-check --target "$PAYLOAD/opt/forgesync/lib" "$ROOT"
 find "$PAYLOAD" -type d -name __pycache__ -prune -exec rm -rf {} +
 find "$PAYLOAD" -type d -name tests -prune -exec rm -rf {} +
+
+python3 "$ROOT/packaging/check-notices.py" --notices "$ROOT/THIRD_PARTY_NOTICES.md" \
+  --lib "$PAYLOAD/opt/forgesync/lib"
+
+install_doc_tree() {
+  local dest="$1"
+  mkdir -p "$dest/licenses"
+  install -m 644 "$ROOT/LICENSE" "$dest/LICENSE"
+  install -m 644 "$ROOT/THIRD_PARTY_NOTICES.md" "$dest/THIRD_PARTY_NOTICES.md"
+  install -m 644 "$ROOT"/THIRD_PARTY_LICENSES/* "$dest/licenses/"
+}
+install_doc_tree "$PAYLOAD/opt/forgesync/share/doc"
+install_doc_tree "$PAYLOAD/usr/share/doc/forgesync"
 
 # Official static rclone, so Ubuntu's older package is not used for sync.
 RCLONE_VERSION=1.76.0
@@ -85,7 +100,7 @@ platform: linux
 version: ${VERSION}
 section: net
 priority: optional
-maintainer: "Open Stack Forge <cgould@openstackforge.ca>"
+maintainer: "Open Stack Forge <info@openstackforge.ca>"
 description: |
   Two-way folder sync for Google Drive, OneDrive, and SharePoint.
   ForgeSync watches the local folder and polls the cloud.
@@ -108,6 +123,8 @@ contents:
     dst: /usr/share/applications/forgesync.desktop
   - src: packaging/payload/usr/share/icons/hicolor/scalable/apps/forgesync.svg
     dst: /usr/share/icons/hicolor/scalable/apps/forgesync.svg
+  - src: packaging/payload/usr/share/doc/forgesync
+    dst: /usr/share/doc/forgesync
 overrides:
   deb:
     depends:
@@ -151,5 +168,7 @@ EOF
 
 "$NFPM_BIN" package --config "$ROOT/packaging/nfpm.yaml" --packager deb --target "$DIST/"
 "$NFPM_BIN" package --config "$ROOT/packaging/nfpm.yaml" --packager rpm --target "$DIST/"
+python3 "$ROOT/packaging/check-notices.py" --notices "$ROOT/THIRD_PARTY_NOTICES.md" \
+  --package-dir "$DIST"
 echo "Packages:"
 ls -lh "$DIST"

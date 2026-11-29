@@ -8,6 +8,9 @@
   <developer id="ca.openstackforge">
     <name>Open Stack Forge</name>
   </developer>
+  <update_contact>info@openstackforge.ca</update_contact>
+  <url type="homepage">https://github.com/open-stack-forge/forgesync</url>
+  <url type="contact">mailto:info@openstackforge.ca</url>
   <description>
     <p>ForgeSync keeps a local folder in step with Google Drive, OneDrive, or a SharePoint library.</p>
     <p>Local edits are picked up by a file watch. Cloud edits are polled. When both sides change the same file, ForgeSync keeps both copies and lets you choose which one to keep.</p>
@@ -16,6 +19,6 @@
   <launchable type="desktop-id">ca.openstackforge.ForgeSync.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.3.1" date="2026-11-29"/>
+    <release version="0.3.2" date="2026-11-29"/>
   </releases>
 </component>

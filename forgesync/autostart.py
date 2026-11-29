@@ -22,6 +22,7 @@ def render_autostart(exec_line: str) -> str:
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Version=1.0\n"
+        "# Maintainer: Open Stack Forge <info@openstackforge.ca>\n"
         "Name=ForgeSync\n"
         "GenericName=Cloud folder sync\n"
         "Comment=Two-way folder sync for Google Drive, OneDrive, and SharePoint\n"

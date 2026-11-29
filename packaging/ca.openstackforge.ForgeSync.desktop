@@ -1,6 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
+# Maintainer: Open Stack Forge <info@openstackforge.ca>
 Name=ForgeSync
 GenericName=Cloud folder sync
 Comment=Two-way folder sync for Google Drive, OneDrive, and SharePoint

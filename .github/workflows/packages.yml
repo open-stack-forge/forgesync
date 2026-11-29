@@ -23,6 +23,8 @@ jobs:
           python-version: "3.12"
       - name: Build deb and rpm
         run: bash packaging/build-packages.sh
+      - name: Confirm third-party notices in packages
+        run: python3 packaging/check-notices.py --notices THIRD_PARTY_NOTICES.md --package-dir dist-packages
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:

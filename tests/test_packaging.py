@@ -31,9 +31,64 @@ def test_appstream_catalog_embeds_local_screenshots(tmp_path: Path):
     xml = gzip.decompress(catalog.read_bytes()).decode("utf-8")
     assert "screenshot-light.png" in xml
     assert "screenshot-dark.png" in xml
+    assert "info@openstackforge.ca" in xml
     assert 'media_baseurl="media:/"' in xml
     assert (prefix / "share" / "app-info" / "media" / "screenshot-light.png").is_file()
     assert (prefix / "share" / "app-info" / "icons" / "flatpak" / "128x128" / f"{module.APP_ID}.png").is_file()
+
+
+def test_third_party_notices_cover_vendored_projects():
+    root = Path(__file__).resolve().parents[1]
+    notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    for required in (
+        "rclone",
+        "Nick Craig-Wood",
+        "PySide6-Essentials",
+        "PySide6-Addons",
+        "shiboken6",
+        "watchdog",
+        "LGPL-3.0",
+        "Apache-2.0",
+        "/opt/forgesync/share/doc",
+        "/usr/share/doc/forgesync",
+        "/app/share/doc/forgesync",
+    ):
+        assert required in notices
+    licenses = root / "THIRD_PARTY_LICENSES"
+    for name in ("rclone-MIT.txt", "Apache-2.0.txt", "LGPL-3.0.txt", "GPL-3.0.txt"):
+        assert (licenses / name).is_file()
+    checker = root / "packaging" / "check-notices.py"
+    spec = importlib.util.spec_from_file_location("check_notices", checker)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    assert module.main(["--notices", str(root / "THIRD_PARTY_NOTICES.md")]) == 0
+
+
+def test_tracked_sources_use_info_maintainer_email():
+    root = Path(__file__).resolve().parents[1]
+    hits = []
+    for path in root.rglob("*"):
+        if not path.is_file() or any(
+            part in {".git", ".venv", "__pycache__", "payload", "dist-packages"}
+            or part.endswith(".egg-info")
+            for part in path.parts
+        ):
+            continue
+        if path.name in {"nfpm", "nfpm.yaml"}:
+            continue
+        if path.suffix.lower() in {".png", ".pyc", ".svg", ".so", ".deb", ".rpm", ".gz"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        banned = "cgould@" + "openstackforge.ca"
+        if banned in text:
+            hits.append(str(path.relative_to(root)))
+    assert hits == []
+    assert "info@openstackforge.ca" in (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "info@openstackforge.ca" in (root / "packaging" / "build-packages.sh").read_text(encoding="utf-8")
+    assert "<update_contact>info@openstackforge.ca</update_contact>" in (
+        root / "packaging" / "ca.openstackforge.ForgeSync.metainfo.xml"
+    ).read_text(encoding="utf-8")
 
 
 def test_nfpm_tarball_uses_goreleaser_arm64_name():
