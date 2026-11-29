@@ -11,11 +11,11 @@
   <description>
     <p>ForgeSync keeps a local folder in step with Google Drive, OneDrive, or a SharePoint library.</p>
     <p>Local edits are picked up by a file watch. Cloud edits are polled. When both sides change the same file, ForgeSync keeps both copies and lets you choose which one to keep.</p>
-    <p>Sample screenshots are installed with the application as screenshot-light.png and screenshot-dark.png under the ForgeSync data directory.</p>
+    <p>Screenshots of the light and dark themes are bundled with the application for software centers.</p>
   </description>
   <launchable type="desktop-id">ca.openstackforge.ForgeSync.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.3.0" date="2026-11-29"/>
+    <release version="0.3.1" date="2026-11-29"/>
   </releases>
-  </component>
+</component>

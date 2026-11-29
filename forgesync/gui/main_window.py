@@ -38,7 +38,7 @@ from forgesync.gui.folder_browser import FolderBrowser
 from forgesync.gui.icons import app_icon, icon_with_count
 from forgesync.gui.jobs import CapturedRun, ProcessRunner
 from forgesync.gui.preferences import PreferencesDialog
-from forgesync.gui.theme import apply_application_theme
+from forgesync.gui.theme import apply_application_theme, session_bus_available
 from forgesync.gui.tray import TrayIcon
 from forgesync.instant import Debouncer
 from forgesync.install_hint import rclone_guidance, read_os_release
@@ -715,11 +715,15 @@ class MainWindow(QMainWindow):
             return
         self._resolved_theme = apply_application_theme(app, self.store.settings.theme)
         self.theme_button.setText("☾" if self._resolved_theme == "dark" else "☀")
-        hints = app.styleHints()
-        signal = getattr(hints, "colorSchemeChanged", None)
-        if signal is not None and not getattr(self, "_scheme_connected", False):
-            signal.connect(self._system_scheme_changed)
-            self._scheme_connected = True
+        if session_bus_available() and not getattr(self, "_scheme_connected", False):
+            try:
+                hints = app.styleHints()
+                signal = getattr(hints, "colorSchemeChanged", None)
+                if signal is not None:
+                    signal.connect(self._system_scheme_changed)
+                    self._scheme_connected = True
+            except Exception:
+                pass
         self._mark_account_selection()
 
     def _system_scheme_changed(self, *_args) -> None:

@@ -7,6 +7,9 @@ sdk: org.kde.Sdk
 base: io.qt.PySide.BaseApp
 base-version: "6.11"
 command: forgesync
+# Default compose wants public HTTPS screenshot URLs. This repo is private, so
+# packaging/compose-appstream.py writes catalog XML with bundled PNG media.
+appstream-compose: false
 build-options:
   env:
     BASEAPP_REMOVE_WEBENGINE: "1"
@@ -15,22 +18,27 @@ build-options:
 finish-args:
   # Sign-in and file transfer. The OAuth callback is a localhost port.
   - --share=network
-  # Portals (xdg-open / OpenURI) and the system tray need the session bus.
+  # Portals and the system tray need the session bus.
   - --share=ipc
   - --socket=fallback-x11
   - --socket=wayland
   - --device=dri
-  # Home is required so a chosen sync folder can be read, written, and watched
-  # with inotify. Folders outside the home directory are not granted.
-  - --filesystem=home
-  # Keep account settings and the rclone token file available under the home
-  # directory. Home already includes these paths; the explicit lines document it.
+  # Users pick any local folder, including disks mounted under /mnt, /media,
+  # and /run/media. Host filesystem access is required so the watch can use
+  # inotify on those directories rather than a portal that only lends one file.
+  - --filesystem=host
+  - --filesystem=/media
+  - --filesystem=/mnt
+  - --filesystem=/run/media
   - --filesystem=xdg-config/forgesync:create
   - --filesystem=xdg-config/rclone:create
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.freedesktop.portal.Desktop
   - --talk-name=org.freedesktop.portal.OpenURI
+  - --talk-name=org.freedesktop.portal.Settings
+  - --talk-name=org.freedesktop.portal.FileChooser
+  - --env=BROWSER=xdg-open
 cleanup-commands:
   - /app/cleanup-BaseApp.sh
 modules:
@@ -58,13 +66,13 @@ modules:
     build-commands:
       - pip3 install --prefix=/app --no-deps .
       - pip3 install --prefix=/app watchdog
+      - install -Dm755 packaging/forgesync-wrapper.sh /app/bin/forgesync
       - install -Dm644 packaging/ca.openstackforge.ForgeSync.desktop /app/share/applications/ca.openstackforge.ForgeSync.desktop
       - install -Dm644 packaging/ca.openstackforge.ForgeSync.metainfo.xml /app/share/metainfo/ca.openstackforge.ForgeSync.metainfo.xml
       - install -Dm644 packaging/ca.openstackforge.ForgeSync.png /app/share/icons/hicolor/128x128/apps/ca.openstackforge.ForgeSync.png
       - install -Dm644 docs/screenshot-light.png /app/share/forgesync/screenshot-light.png
       - install -Dm644 docs/screenshot-dark.png /app/share/forgesync/screenshot-dark.png
-      - install -Dm644 docs/screenshot-light.png /app/share/metainfo/screenshot-light.png
-      - install -Dm644 docs/screenshot-dark.png /app/share/metainfo/screenshot-dark.png
+      - python3 packaging/compose-appstream.py --prefix /app
     sources:
       - type: dir
         path: ..

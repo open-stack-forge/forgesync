@@ -18,13 +18,19 @@ def open_argv(target: str, *, flatpak: bool | None = None) -> list[str] | None:
 
 def open_target(target: str) -> None:
     command = open_argv(target)
-    if command is not None:
-        subprocess.Popen(command, start_new_session=True)
-        return
-    from PySide6.QtCore import QUrl
-    from PySide6.QtGui import QDesktopServices
+    if command is None:
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
 
-    if "://" in target:
-        QDesktopServices.openUrl(QUrl(target))
-    else:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(target))
+            opened = (
+                QDesktopServices.openUrl(QUrl(target))
+                if "://" in target
+                else QDesktopServices.openUrl(QUrl.fromLocalFile(target))
+            )
+            if opened:
+                return
+        except Exception:
+            pass
+        command = ["xdg-open", target]
+    subprocess.Popen(command, start_new_session=True)

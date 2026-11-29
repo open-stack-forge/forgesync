@@ -3,9 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from forgesync.filters import filter_lines, filters_digest
+from forgesync.filters import SHAREPOINT_BACKUP_DIR, filter_lines, filters_digest, with_sharepoint_backup_exclusion
 from forgesync.models import Settings, SyncAccount
-from forgesync.rclone_cmd import build_bisync_command
+from forgesync.rclone_cmd import build_bisync_command, remote_spec
 
 
 class PlanError(Exception):
@@ -40,6 +40,17 @@ def plan_run(
         if not account.selected_paths:
             raise PlanError("Choose at least one remote folder, or sync the entire drive")
         lines = filter_lines(account.selected_paths)
+    backup_dir1 = ""
+    backup_dir2 = ""
+    sharepoint = account.provider == "onedrive" and account.drive_type == "documentLibrary"
+    work = Path(config_directory) / "work" / account.id
+    work.mkdir(parents=True, exist_ok=True)
+    if sharepoint:
+        local_backup = work / "local-backup"
+        local_backup.mkdir(parents=True, exist_ok=True)
+        backup_dir1 = str(local_backup)
+        backup_dir2 = remote_spec(account.remote, SHAREPOINT_BACKUP_DIR)
+        lines = with_sharepoint_backup_exclusion(lines)
     digest = filters_digest(lines)
     if resync is True:
         do_resync = True
@@ -47,8 +58,6 @@ def plan_run(
         do_resync = False
     else:
         do_resync = (not account.bootstrapped) or account.needs_resync or account.filters_hash != digest
-    work = Path(config_directory) / "work" / account.id
-    work.mkdir(parents=True, exist_ok=True)
     filters_path = work / "filters.txt"
     filters_arg: str | None
     if lines:
@@ -68,6 +77,8 @@ def plan_run(
         workdir=str(work),
         filters_file=filters_arg,
         bwlimit=bwlimit,
+        backup_dir1=backup_dir1,
+        backup_dir2=backup_dir2,
     )
     return PlannedRun(
         account_id=account.id,

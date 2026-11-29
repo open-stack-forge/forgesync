@@ -1,3 +1,4 @@
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +22,12 @@ def test_rclone_partials_are_ignored_and_real_files_are_not():
     assert should_ignore_watch_path("/sync/notes.txt.a1b2c3.partial")
     assert should_ignore_watch_path("/sync/.rclone-tmp-123")
     assert should_ignore_watch_path("/sync/.rclone/cache/file")
+    assert should_ignore_watch_path("/sync/notes.txt~")
+    assert should_ignore_watch_path("/sync/.notes.txt.swp")
+    assert should_ignore_watch_path("/sync/~$budget.xlsx")
+    assert should_ignore_watch_path("/sync/.~lock.notes.docx#")
+    assert should_ignore_watch_path("/sync/#notes.txt#")
+    assert should_ignore_watch_path("/sync/notes.bak")
     assert not should_ignore_watch_path("/sync/notes.txt")
     assert not should_ignore_watch_path("/sync/notes.txt.forgesync-local")
     assert not should_ignore_watch_path("/sync/notes.txt.forgesync-cloud")
@@ -161,10 +168,19 @@ def test_watch_reports_a_real_file_and_skips_partials(tmp_path: Path):
     assert not any(path.endswith(".partial") for path in seen)
 
 
-def test_theme_and_relative_time():
+def test_theme_and_relative_time(monkeypatch):
+    from forgesync.app import quiet_portal_logs
+    from forgesync.gui.theme import session_bus_available, system_is_dark
+
     assert resolve_theme("system", system_dark=True) == "dark"
     assert resolve_theme("system", system_dark=False) == "light"
     assert resolve_theme("light", system_dark=True) == "light"
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    monkeypatch.delenv("QT_LOGGING_RULES", raising=False)
+    assert session_bus_available() is False
+    assert system_is_dark() is False
+    quiet_portal_logs()
+    assert "xdgdesktopportal=false" in os.environ.get("QT_LOGGING_RULES", "")
     now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
     assert relative_time(now, now) == "just now"
     assert relative_time(now - timedelta(minutes=4), now) == "4 min ago"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -27,7 +28,7 @@ from forgesync.resolve import (
     format_modified,
     format_size,
     plan_resolution,
-    preview_text,
+    preview_file,
 )
 
 
@@ -53,6 +54,21 @@ class ConflictsPanel(QWidget):
         self.preview.setReadOnly(True)
         self.preview.setPlaceholderText("Select a conflict to preview both copies.")
         self.preview.setMaximumHeight(140)
+        self.preview_images = QWidget()
+        self.preview_images.setObjectName("conflictImagePreview")
+        image_row = QHBoxLayout(self.preview_images)
+        image_row.setContentsMargins(0, 0, 0, 0)
+        self.local_image = QLabel()
+        self.local_image.setObjectName("localConflictImage")
+        self.local_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.local_image.setMinimumHeight(72)
+        self.cloud_image = QLabel()
+        self.cloud_image.setObjectName("cloudConflictImage")
+        self.cloud_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cloud_image.setMinimumHeight(72)
+        image_row.addWidget(self.local_image)
+        image_row.addWidget(self.cloud_image)
+        self.preview_images.hide()
 
         keep_local = QPushButton("Keep mine")
         keep_local.setObjectName("primary")
@@ -61,12 +77,15 @@ class ConflictsPanel(QWidget):
         keep_cloud.clicked.connect(lambda: self.resolve_selected("keep-cloud"))
         keep_both = QPushButton("Keep both")
         keep_both.clicked.connect(lambda: self.resolve_selected("keep-both"))
+        merge_text = QPushButton("Merge as text")
+        merge_text.setObjectName("mergeText")
+        merge_text.clicked.connect(lambda: self.resolve_selected("merge-text"))
         open_local = QPushButton("Open local")
         open_local.clicked.connect(lambda: self.open_selected("local"))
         open_cloud = QPushButton("Open cloud")
         open_cloud.clicked.connect(lambda: self.open_selected("cloud"))
         actions = QHBoxLayout()
-        for button in (keep_local, keep_cloud, keep_both, open_local, open_cloud):
+        for button in (keep_local, keep_cloud, keep_both, merge_text, open_local, open_cloud):
             actions.addWidget(button)
         actions.addStretch(1)
 
@@ -74,6 +93,7 @@ class ConflictsPanel(QWidget):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.addWidget(self.summary)
         layout.addWidget(self.table, 1)
+        layout.addWidget(self.preview_images)
         layout.addWidget(self.preview)
         layout.addLayout(actions)
 
@@ -84,9 +104,9 @@ class ConflictsPanel(QWidget):
     def refresh(self) -> None:
         self.table.setRowCount(0)
         self._pairs = []
+        self._clear_preview()
         if self._account is None:
             self.summary.setText("Choose an account to review conflict copies.")
-            self.preview.setPlainText("")
             return
         root = Path(self._account.local_path)
         self._pairs = discover_conflicts(root)
@@ -108,9 +128,9 @@ class ConflictsPanel(QWidget):
         noun = "conflict" if count == 1 else "conflicts"
         self.summary.setText(
             f"{count} {noun}. Keep mine or Keep cloud replaces the original file. "
-            "Keep both restores your copy and renames the cloud copy with .kept-cloud."
+            "Keep both restores your copy and renames the cloud copy with .kept-cloud. "
+            "Merge as text writes both copies into the original with conflict markers."
         )
-        self.preview.setPlainText("")
 
     def selected_pairs(self) -> list[ConflictPair]:
         rows = sorted({item.row() for item in self.table.selectedItems()})
@@ -155,20 +175,47 @@ class ConflictsPanel(QWidget):
             return
         open_target(str(Path(self._account.local_path) / copy.relative_path))
 
+    def _clear_preview(self) -> None:
+        self.preview.setPlainText("")
+        self.local_image.clear()
+        self.cloud_image.clear()
+        self.preview_images.hide()
+
     def _show_preview(self) -> None:
         if self._account is None:
             return
         pairs = self.selected_pairs()
         if len(pairs) != 1:
-            self.preview.setPlainText("")
+            self._clear_preview()
             return
         root = Path(self._account.local_path)
         pair = pairs[0]
         chunks = [pair.original]
-        for label, copy in (("Local", pair.local), ("Cloud", pair.cloud)):
+        show_images = False
+        for label, copy, image in (("Local", pair.local, self.local_image), ("Cloud", pair.cloud, self.cloud_image)):
+            image.clear()
             if copy is None:
                 chunks.append(f"{label}: missing")
                 continue
-            text = preview_text(root / copy.relative_path)
-            chunks.append(f"{label}: {text}" if text else f"{label}: no text preview")
+            path = root / copy.relative_path
+            preview = preview_file(path)
+            chunks.append(f"{label}: {preview.text}" if preview.text else f"{label}: no preview")
+            if preview.kind == "image":
+                pixmap = _thumbnail(path)
+                if pixmap is not None:
+                    image.setPixmap(pixmap)
+                    show_images = True
         self.preview.setPlainText("\n\n".join(chunks))
+        self.preview_images.setVisible(show_images)
+
+
+def _thumbnail(path: Path) -> QPixmap | None:
+    pixmap = QPixmap(str(path))
+    if pixmap.isNull():
+        return None
+    return pixmap.scaled(
+        280,
+        140,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )

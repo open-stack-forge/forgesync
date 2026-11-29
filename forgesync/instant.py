@@ -5,10 +5,25 @@ from __future__ import annotations
 import os
 
 _IGNORED_PARTS = {".rclone"}
+_IGNORED_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
+_IGNORED_PREFIXES = (".rclone", "~$", ".~lock.", ".goutputstream-", ".#")
+_IGNORED_SUFFIXES = (
+    ".partial",
+    ".partial~",
+    ".swp",
+    ".swo",
+    ".swx",
+    ".tmp",
+    ".temp",
+    ".bak",
+    ".kate-swp",
+    ".part",
+    ".crdownload",
+)
 
 
 def should_ignore_watch_path(path: str) -> bool:
-    """True for rclone temporary and partial files that should not start a sync."""
+    """True for rclone temporary files and common editor backups."""
 
     if not path:
         return True
@@ -16,9 +31,17 @@ def should_ignore_watch_path(path: str) -> bool:
     if not name or name in {".", ".."}:
         return True
     lowered = name.lower()
-    if lowered.endswith(".partial") or ".partial." in lowered or lowered.endswith(".partial~"):
+    if lowered in _IGNORED_NAMES:
         return True
-    if lowered.startswith(".rclone") or "rclone-tmp" in lowered:
+    if lowered.endswith("~") or (lowered.startswith("#") and lowered.endswith("#")):
+        return True
+    if any(lowered.startswith(prefix) for prefix in _IGNORED_PREFIXES):
+        return True
+    if any(lowered.endswith(suffix) for suffix in _IGNORED_SUFFIXES):
+        return True
+    if ".partial." in lowered:
+        return True
+    if "rclone-tmp" in lowered:
         return True
     parts = {part.lower() for part in path.replace("\\", "/").split("/")}
     if parts & _IGNORED_PARTS:

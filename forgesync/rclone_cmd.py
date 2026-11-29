@@ -168,6 +168,8 @@ def build_bisync_command(
     bwlimit: str = "",
     conflict_suffix_local: str = "forgesync-local",
     conflict_suffix_cloud: str = "forgesync-cloud",
+    backup_dir1: str = "",
+    backup_dir2: str = "",
 ) -> list[str]:
     command = [
         rclone,
@@ -205,6 +207,10 @@ def build_bisync_command(
         command.extend(["--filters-file", filters_file])
     if bwlimit:
         command.extend(["--bwlimit", bwlimit])
+    if backup_dir1:
+        command.extend(["--backup-dir1", backup_dir1])
+    if backup_dir2:
+        command.extend(["--backup-dir2", backup_dir2])
     return command
 
 
