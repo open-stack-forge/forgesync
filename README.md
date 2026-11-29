@@ -23,7 +23,8 @@ The screenshots below are rendered offscreen with sample accounts, not a live cl
 - Light, dark, and follow-system themes. The sun/moon control is in the header, and the same choice is in Preferences.
 - Settings in `~/.config/forgesync` (or `$XDG_CONFIG_HOME/forgesync`).
 - A login autostart entry when you ask for one.
-- A clear message, with an install command, when rclone is missing or older than 1.66.
+- A Conflicts tab for each account. Each row shows the path, both copies’ size and modified time, and a text preview when the file is text. Keep mine, Keep cloud, and Keep both (the cloud copy is renamed with `.kept-cloud`) work on the selection. Resolving updates the files and starts a sync. A count badge appears on the account and on the tray icon.
+- A clear message, with an install command, when rclone is missing or older than 1.66. The `.deb`, `.rpm`, and Flatpak prefer a bundled rclone 1.76.0.
 
 ## Requirements
 
@@ -52,7 +53,7 @@ python3 -m pip install --user .
 
 ### .deb and .rpm
 
-`packaging/build-packages.sh` builds installable packages with [nfpm](https://nfpm.goreleaser.com/). The app and its Python libraries, including PySide6 and watchdog, are installed under `/opt/forgesync`. `/usr/bin/forgesync` launches them with the system Python 3.10 or newer. The desktop entry and icon land in the usual `/usr/share` locations. `rclone` is a package dependency. Some distributions still ship rclone older than 1.66; ForgeSync starts anyway and tells you to upgrade.
+`packaging/build-packages.sh` builds installable packages with [nfpm](https://nfpm.goreleaser.com/). The app and its Python libraries, including PySide6 and watchdog, are installed under `/opt/forgesync`, together with the official rclone 1.76.0 static binary. `/usr/bin/forgesync` puts that binary first on `PATH`. The desktop entry and icon land in the usual `/usr/share` locations. A distribution copy of rclone is only recommended, so an older package such as Ubuntu 24.04’s rclone 1.60 is not required and is not used while the bundled binary is present.
 
 ```bash
 bash packaging/build-packages.sh
@@ -63,7 +64,13 @@ sudo dnf install ./dist-packages/forgesync-*.rpm
 
 GitHub Actions builds the same packages on every push and uploads them as the `forgesync-packages` workflow artifact. That workflow does not publish a release.
 
-rclone itself is not bundled. Examples:
+### Flatpak
+
+`packaging/ca.openstackforge.ForgeSync.yml` builds app id `ca.openstackforge.ForgeSync` on the KDE 6.11 runtime and the PySide BaseApp, so Qt and PySide6 are not copied into the bundle a second time. The module installs rclone 1.76.0 for x86_64 and aarch64, pinned by sha256. The flatpak workflow builds a `.flatpak` bundle and uploads it as `forgesync-flatpak`. It is not published to Flathub.
+
+The sandbox may read and write the home directory. Sync folders are ordinary directories, and the file watch uses inotify on those directories, so the app needs real filesystem access rather than a portal that only lends one file. Folders outside the home directory are not granted. `~/.config/forgesync` and `~/.config/rclone` stay on disk because they live in the home directory. Sign-in opens the browser with `xdg-open`, which the sandbox routes through `org.freedesktop.portal.OpenURI`. rclone’s localhost callback is reachable because the app has network access. The tray talks to `org.kde.StatusNotifierWatcher`.
+
+A source checkout that is not packaged still expects rclone on `PATH`. Examples:
 
 ```bash
 sudo apt install rclone      # Debian, Ubuntu, and derivatives
@@ -97,7 +104,7 @@ OAuth refresh tokens stay in rclone’s own config (`~/.config/rclone/rclone.con
 
 The first successful run, and any **Repair baseline**, uses `rclone bisync --resync-mode newer`. Files that exist on only one side are copied to the other. Where the same path differs on both sides, the newer file replaces the older one. Conflict renaming is not used during that repair.
 
-Later runs omit the repair flag. If a file changed on both sides since the previous run, rclone keeps both copies. With ForgeSync’s settings the names end in `.forgesync-local` (the local copy) and `.forgesync-cloud` (the cloud copy). The activity area lists those paths. ForgeSync does not merge the contents of the two files; delete the copy you do not want and keep the other under the original name.
+Later runs omit the repair flag. If a file changed on both sides since the previous run, rclone keeps both copies. With ForgeSync’s settings the names end in `.forgesync-local` (the local copy) and `.forgesync-cloud` (the cloud copy). The Conflicts tab lists those pairs. Keep mine or Keep cloud puts that copy back under the original name and deletes the other. Keep both restores the local copy and renames the cloud copy to end with `.kept-cloud`. ForgeSync does not merge the contents of the two files. A resolution starts another sync so the choice is copied to the cloud.
 
 Selective folders are passed to bisync with a filters file under `~/.config/forgesync/work/<account>/`. rclone requires a repair run when that filter set changes, so that a narrower selection is not mistaken for a mass delete.
 
@@ -151,6 +158,7 @@ rclone is a separate project under the MIT license. PySide6 is the Qt for Python
 - The tray icon depends on the desktop session. Some Wayland setups do not show a tray.
 - Google Docs, Sheets, and Slides are skipped.
 - SharePoint can return “item not found” when replacing some Office files. That behavior comes from the service and rclone’s OneDrive backend; ForgeSync does not add a backup directory for it.
-- The `.deb` and `.rpm` vendor Python libraries for the architecture they were built on. A package built on x86_64 does not run on another CPU. Ubuntu 22.04 and 24.04 and Fedora 39 or newer are the intended targets, with Python 3.10 or newer already installed.
+- The `.deb` and `.rpm` vendor Python libraries and an rclone binary for the architecture they were built on. A package built on x86_64 does not run on another CPU. Ubuntu 22.04 and 24.04 and Fedora 39 or newer are the intended targets, with Python 3.10 or newer already installed.
+- The Flatpak can sync folders inside the home directory. Paths outside it are not available in the sandbox. The bundle does not include the KDE runtime; installing it still downloads that runtime.
 - Personal Vault, Files On-Demand placeholders, sensitivity labels, and shared-drive pickers beyond the drive id you select are not specially handled.
 - Continuous integration does not connect to Google or Microsoft. Live sign-in should be checked on a machine with a browser.

@@ -1,0 +1,29 @@
+name: flatpak
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  flatpak:
+    name: Build Flatpak bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Build the bundle
+        run: |
+          mkdir -p dist-packages
+          sudo flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo --install-deps-from=flathub \
+            build packaging/ca.openstackforge.ForgeSync.yml
+          sudo flatpak build-bundle repo dist-packages/ForgeSync.flatpak ca.openstackforge.ForgeSync
+          sudo chown "$USER:$USER" dist-packages/ForgeSync.flatpak
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forgesync-flatpak
+          path: dist-packages/ForgeSync.flatpak
+          if-no-files-found: error

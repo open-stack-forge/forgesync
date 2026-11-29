@@ -12,14 +12,25 @@ from forgesync.models import ConfigError, normalize_drive_id, normalize_drive_ty
 MIN_RCLONE = (1, 66, 0)
 _VERSION_RE = re.compile(r"rclone v(\d+)\.(\d+)\.(\d+)")
 _SECRET_KEYS = {"token", "client_secret", "config_token"}
+# Flatpak installs the static binary on PATH as /app/bin/rclone. Packages use /opt.
+BUNDLED_CANDIDATES = ("/app/bin/rclone", "/opt/forgesync/bin/rclone")
+
+
+def _executable(path: Path) -> str | None:
+    if path.is_file() and os.access(path, os.X_OK):
+        return str(path)
+    return None
 
 
 def find_rclone(explicit: str = "") -> str | None:
+    """Prefer an explicit path, then a bundled binary, then rclone on PATH."""
+
     if explicit:
-        candidate = Path(explicit).expanduser()
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-        return None
+        return _executable(Path(explicit).expanduser())
+    for candidate in BUNDLED_CANDIDATES:
+        found = _executable(Path(candidate))
+        if found:
+            return found
     found = shutil.which("rclone")
     return found or None
 

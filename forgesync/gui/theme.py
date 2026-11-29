@@ -191,6 +191,15 @@ QLabel#statusPill[kind="error"], QLabel#activityMark[kind="error"] {{
     background: {p["err_bg"]};
     color: {p["err_fg"]};
 }}
+QLabel#conflictBadge {{
+    background: {p["err_bg"]};
+    color: {p["err_fg"]};
+    border-radius: 9px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 14px;
+}}
 QPushButton {{
     background: {p["card"]};
     color: {p["text"]};

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from forgesync.desktop_open import open_target
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -315,7 +315,7 @@ class AddAccountDialog(QDialog):
 
     def _open_auth_url(self) -> None:
         if self._auth_url:
-            QDesktopServices.openUrl(QUrl(self._auth_url))
+            open_target(self._auth_url)
         else:
             self._set_status("The sign-in link appears here after rclone starts.")
 
@@ -355,7 +355,7 @@ class AddAccountDialog(QDialog):
         url = extract_auth_url(combined)
         if url:
             self._auth_url = url
-            QDesktopServices.openUrl(QUrl(url))
+            open_target(url)
         if code != 0 and "{" not in combined:
             self._set_status(err.strip() or out.strip() or "Sign-in did not finish.")
             return

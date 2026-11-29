@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgesync"
-version = "0.2.0"
+version = "0.3.0"
 description = "Two-way folder sync for Google Drive, OneDrive, and SharePoint on Linux"
 readme = "README.md"
 requires-python = ">=3.10"

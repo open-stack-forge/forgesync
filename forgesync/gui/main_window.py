@@ -4,8 +4,8 @@ import shutil
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QSize, QTimer, QUrl, Signal
-from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtCore import QObject, Qt, QSize, QTimer, Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -31,9 +31,11 @@ from forgesync.autostart import apply_autostart
 from forgesync.controller import SyncController
 from forgesync.filters import filter_lines, filters_digest
 from forgesync.gui.add_account import AddAccountDialog
+from forgesync.desktop_open import open_target
 from forgesync.gui.cards import AccountCard, ActivityRow
+from forgesync.gui.conflicts_panel import ConflictsPanel
 from forgesync.gui.folder_browser import FolderBrowser
-from forgesync.gui.icons import app_icon
+from forgesync.gui.icons import app_icon, icon_with_count
 from forgesync.gui.jobs import CapturedRun, ProcessRunner
 from forgesync.gui.preferences import PreferencesDialog
 from forgesync.gui.theme import apply_application_theme
@@ -43,6 +45,7 @@ from forgesync.install_hint import rclone_guidance, read_os_release
 from forgesync.localwatch import FolderWatch
 from forgesync.models import ConfigError, normalize_local_path, normalize_name
 from forgesync.present import account_subtitle, describe_status, next_sync_phrase, provider_label, relative_time
+from forgesync.resolve import discover_conflicts
 from forgesync.rclone_cmd import build_config_delete, build_lsf_command, build_version_command, find_rclone, parse_lsf_dirs
 from forgesync.schedule import parse_iso
 
@@ -140,10 +143,14 @@ class MainWindow(QMainWindow):
         self.browser.selection_changed.connect(self._selection_changed)
         self.browser.browse_requested.connect(self._browse_remote)
         self._settings_tab = self._build_settings_tab()
+        self.conflicts_panel = ConflictsPanel()
+        self.conflicts_panel.resolved.connect(self._conflict_resolved)
+        self.conflicts_panel.failed.connect(self._conflict_failed)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("accountTabs")
         self.tabs.addTab(self.browser, "Folders")
         self.tabs.addTab(self._settings_tab, "Settings")
+        self.tabs.addTab(self.conflicts_panel, "Conflicts")
 
         self.activity_title = QLabel("Recent activity")
         self.activity_title.setObjectName("activityTitle")
@@ -268,6 +275,7 @@ class MainWindow(QMainWindow):
             item.setSizeHint(QSize(1, 64))
             self.account_list.addItem(item)
             card = AccountCard(account)
+            card.set_conflict_count(self._account_conflict_count(account))
             card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             self.account_list.setItemWidget(item, card)
             if account.id == select_id:
@@ -302,6 +310,7 @@ class MainWindow(QMainWindow):
             self.account_title.setText("No account yet")
             self.account_subtitle.setText("Add an account to choose a local folder.")
             self.browser.set_account(None)
+            self.conflicts_panel.set_account(None)
             self.name_edit.setText("")
             self.folder_edit.setText("")
             self.meta_label.setText("")
@@ -316,6 +325,7 @@ class MainWindow(QMainWindow):
         self.account_pause.setChecked(account.paused)
         self.meta_label.setText(self._meta_text(account))
         self.browser.set_account(account)
+        self.conflicts_panel.set_account(account)
         self._filling = False
         self._mark_account_selection()
         self.refresh_activity()
@@ -524,7 +534,7 @@ class MainWindow(QMainWindow):
             return
         path = Path(account.local_path)
         path.mkdir(parents=True, exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        open_target(str(path))
 
     def open_add_account(self) -> AddAccountDialog:
         dialog = AddAccountDialog(self.store, self.rclone_bin, self)
@@ -596,14 +606,39 @@ class MainWindow(QMainWindow):
         self.refresh_conflicts()
         self.refresh_status()
 
+    def _account_conflict_count(self, account) -> int:
+        disk = 0
+        try:
+            disk = len(discover_conflicts(Path(account.local_path)))
+        except OSError:
+            disk = 0
+        logged = sum(1 for item in self.store.conflicts if item.account_id == account.id and not item.acknowledged)
+        return max(disk, logged)
+
+    def _conflict_total(self) -> int:
+        return sum(self._account_conflict_count(account) for account in self.store.accounts)
+
+    def _conflict_resolved(self, account_id: str, original: str) -> None:
+        self.store.conflicts = [
+            item
+            for item in self.store.conflicts
+            if not (item.account_id == account_id and original in (item.subject, item.message))
+        ]
+        self.store.save()
+        self.controller.request(account_id, reason="manual")
+        self.reload_accounts(account_id)
+        self.refresh_activity()
+
+    def _conflict_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Conflicts", message)
+
     def refresh_status(self) -> None:
         snap = self.controller.status_snapshot()
-        open_conflicts = [item for item in self.store.conflicts if not item.acknowledged]
         text = describe_status(
             rclone_ok=bool(self.rclone_bin),
             paused=bool(snap["paused"]),
             running_name=snap["running_name"],
-            conflict_count=len(open_conflicts),
+            conflict_count=self._conflict_total(),
         )
         self.pause_button.setText("Resume syncing" if snap["paused"] else "Pause syncing")
         account = self._selected_account()
@@ -627,15 +662,15 @@ class MainWindow(QMainWindow):
         if self.tray is None:
             return
         snap = self.controller.status_snapshot()
-        open_conflicts = [item for item in self.store.conflicts if not item.acknowledged]
         status = describe_status(
             rclone_ok=bool(self.rclone_bin),
             paused=bool(snap["paused"]),
             running_name=snap["running_name"],
-            conflict_count=len(open_conflicts),
+            conflict_count=self._conflict_total(),
         )
         recent = [format_activity(event) for event in read_activity(self.store.directory, limit=6)]
         accounts = [(account.id, account.name) for account in self.store.accounts]
+        self.tray.setIcon(icon_with_count(app_icon(), self._conflict_total()))
         self.tray.rebuild(
             status=status,
             paused=bool(snap["paused"]),

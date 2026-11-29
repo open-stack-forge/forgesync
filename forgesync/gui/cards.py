@@ -57,6 +57,9 @@ class AccountCard(QWidget):
         self.pill = QLabel(status_label(account))
         self.pill.setObjectName("statusPill")
         self.pill.setProperty("kind", pill_kind(account))
+        self.badge = QLabel("")
+        self.badge.setObjectName("conflictBadge")
+        self.badge.hide()
         text = QVBoxLayout()
         text.setSpacing(0)
         text.addWidget(name)
@@ -66,7 +69,15 @@ class AccountCard(QWidget):
         row.setSpacing(10)
         row.addWidget(avatar)
         row.addLayout(text, 1)
+        row.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
         row.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignTop)
+
+    def set_conflict_count(self, count: int) -> None:
+        if count > 0:
+            self.badge.setText(str(count))
+            self.badge.show()
+        else:
+            self.badge.hide()
 
     def set_selected(self, selected: bool) -> None:
         self.setProperty("selected", "yes" if selected else "no")

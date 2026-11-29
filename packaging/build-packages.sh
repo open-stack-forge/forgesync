@@ -23,10 +23,33 @@ python3 -m pip install --disable-pip-version-check --target "$PAYLOAD/opt/forges
 find "$PAYLOAD" -type d -name __pycache__ -prune -exec rm -rf {} +
 find "$PAYLOAD" -type d -name tests -prune -exec rm -rf {} +
 
+# Official static rclone, so Ubuntu's older package is not used for sync.
+RCLONE_VERSION=1.76.0
+case "$ARCH" in
+  x86_64)
+    RCLONE_ZIP="rclone-v${RCLONE_VERSION}-linux-amd64.zip"
+    RCLONE_SHA="b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7"
+    RCLONE_MEMBER="rclone-v${RCLONE_VERSION}-linux-amd64/rclone"
+    ;;
+  aarch64)
+    RCLONE_ZIP="rclone-v${RCLONE_VERSION}-linux-arm64.zip"
+    RCLONE_SHA="ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78"
+    RCLONE_MEMBER="rclone-v${RCLONE_VERSION}-linux-arm64/rclone"
+    ;;
+esac
+RCLONE_TMP="$(mktemp -d)"
+curl -fsSL "https://downloads.rclone.org/v${RCLONE_VERSION}/${RCLONE_ZIP}" -o "$RCLONE_TMP/rclone.zip"
+echo "${RCLONE_SHA}  $RCLONE_TMP/rclone.zip" | sha256sum -c -
+mkdir -p "$PAYLOAD/opt/forgesync/bin"
+unzip -p "$RCLONE_TMP/rclone.zip" "$RCLONE_MEMBER" > "$PAYLOAD/opt/forgesync/bin/rclone"
+chmod 755 "$PAYLOAD/opt/forgesync/bin/rclone"
+rm -rf "$RCLONE_TMP"
+
 cat > "$PAYLOAD/usr/bin/forgesync" <<'EOF'
 #!/bin/sh
 cd /
 export PYTHONNOUSERSITE=1
+export PATH="/opt/forgesync/bin:${PATH}"
 export PYTHONPATH="/opt/forgesync/lib${PYTHONPATH:+:$PYTHONPATH}"
 exec python3 -m forgesync "$@"
 EOF
@@ -58,13 +81,13 @@ maintainer: "Open Stack Forge <cgould@openstackforge.ca>"
 description: |
   Two-way folder sync for Google Drive, OneDrive, and SharePoint.
   ForgeSync watches the local folder and polls the cloud.
-  rclone 1.66 or newer is required for two-way sync.
-  If the packaged rclone is older, ForgeSync explains how to upgrade it.
+  This package includes rclone ${RCLONE_VERSION} and prefers it over an older copy from the distribution.
 vendor: Open Stack Forge
 homepage: https://github.com/open-stack-forge/forgesync
 license: MIT
 depends:
   - python3
+recommends:
   - rclone
 contents:
   - src: packaging/payload/opt/forgesync
@@ -81,7 +104,6 @@ overrides:
   deb:
     depends:
       - python3 (>= 3.10)
-      - rclone
       - libegl1
       - libgl1
       - libglib2.0-0
@@ -102,7 +124,6 @@ overrides:
   rpm:
     depends:
       - python3 >= 3.10
-      - rclone
       - mesa-libEGL
       - mesa-libGL
       - glib2

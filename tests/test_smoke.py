@@ -20,6 +20,7 @@ def test_main_window_and_add_account_open_offscreen(qapp: QApplication, tmp_path
     assert window.windowTitle() == "ForgeSync"
     assert window.tabs.tabText(0) == "Folders"
     assert window.tabs.tabText(1) == "Settings"
+    assert window.tabs.tabText(2) == "Conflicts"
     assert window.activity_title.text() == "Recent activity"
     window.probe_rclone()
     qapp.processEvents()
