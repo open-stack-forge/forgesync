@@ -34,3 +34,10 @@ def test_appstream_catalog_embeds_local_screenshots(tmp_path: Path):
     assert 'media_baseurl="media:/"' in xml
     assert (prefix / "share" / "app-info" / "media" / "screenshot-light.png").is_file()
     assert (prefix / "share" / "app-info" / "icons" / "flatpak" / "128x128" / f"{module.APP_ID}.png").is_file()
+
+
+def test_nfpm_tarball_uses_goreleaser_arm64_name():
+    script = (Path(__file__).resolve().parents[1] / "packaging" / "build-packages.sh").read_text(encoding="utf-8")
+    assert 'NFPM_TARBALL_ARCH="arm64"' in script
+    assert "Linux_${NFPM_TARBALL_ARCH}.tar.gz" in script
+    assert "Linux_${ARCH}.tar.gz" not in script

@@ -10,8 +10,16 @@ DIST="$ROOT/dist-packages"
 NFPM_VERSION="${NFPM_VERSION:-2.41.3}"
 ARCH="$(uname -m)"
 case "$ARCH" in
-  x86_64) NFPM_ARCH="amd64" ;;
-  aarch64) NFPM_ARCH="arm64" ;;
+  x86_64)
+    NFPM_ARCH="amd64"
+    # GoReleaser uses uname -m for this tarball.
+    NFPM_TARBALL_ARCH="x86_64"
+    ;;
+  aarch64)
+    NFPM_ARCH="arm64"
+    # GoReleaser names the Linux tarball arm64, not aarch64.
+    NFPM_TARBALL_ARCH="arm64"
+    ;;
   *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 
@@ -63,7 +71,7 @@ install -m 644 "$ROOT/share/icons/hicolor/scalable/apps/forgesync.svg" \
 NFPM_BIN="$ROOT/packaging/nfpm"
 if [[ ! -x "$NFPM_BIN" ]]; then
   tmp="$(mktemp -d)"
-  curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${ARCH}.tar.gz" \
+  curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${NFPM_TARBALL_ARCH}.tar.gz" \
     | tar -xz -C "$tmp" nfpm
   mv "$tmp/nfpm" "$NFPM_BIN"
   chmod 755 "$NFPM_BIN"
