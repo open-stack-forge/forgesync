@@ -6,8 +6,16 @@ on:
 
 jobs:
   flatpak:
-    name: Build Flatpak bundle
-    runs-on: ubuntu-latest
+    name: Build Flatpak (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - name: Install flatpak-builder
@@ -24,6 +32,6 @@ jobs:
           sudo chown "$USER:$USER" dist-packages/ForgeSync.flatpak
       - uses: actions/upload-artifact@v4
         with:
-          name: forgesync-flatpak
+          name: forgesync-flatpak-${{ matrix.arch }}
           path: dist-packages/ForgeSync.flatpak
           if-no-files-found: error

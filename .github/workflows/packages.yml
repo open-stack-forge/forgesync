@@ -6,7 +6,16 @@ on:
 
 jobs:
   packages:
-    runs-on: ubuntu-latest
+    name: Build deb and rpm (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,6 +26,6 @@ jobs:
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: forgesync-packages
+          name: forgesync-packages-${{ matrix.arch }}
           path: dist-packages/*
           if-no-files-found: error

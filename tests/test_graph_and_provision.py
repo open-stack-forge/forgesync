@@ -256,6 +256,19 @@ def test_bisync_flags_depend_on_provider_and_resync():
     assert "--drive-skip-gdocs" in steady
     assert steady[steady.index("--conflict-suffix") + 1] == "forgesync-local,forgesync-cloud"
     assert "--filters-file" in steady
+    assert "--backup-dir1" not in steady
+    sharepoint = build_bisync_command(
+        "rclone",
+        "/data/specs",
+        "forgesync_onedrive_11111111",
+        provider="onedrive",
+        resync=False,
+        workdir="/var/work",
+        backup_dir1="/var/work/local-backup",
+        backup_dir2="forgesync_onedrive_11111111:.forgesync-backup",
+    )
+    assert sharepoint[sharepoint.index("--backup-dir1") + 1] == "/var/work/local-backup"
+    assert sharepoint[sharepoint.index("--backup-dir2") + 1] == "forgesync_onedrive_11111111:.forgesync-backup"
     assert isinstance(steady, list)
 
 

@@ -6,6 +6,8 @@ package is required, which keeps the MIT licence straightforward.
 
 from __future__ import annotations
 
+import os
+
 LIGHT = {
     "window": "#F3F5F8",
     "sidebar": "#FFFFFF",
@@ -71,7 +73,15 @@ def resolve_theme(preference: str, *, system_dark: bool) -> str:
     return "dark" if system_dark else "light"
 
 
+def session_bus_available() -> bool:
+    """True when a session bus is present so Qt can talk to desktop portals."""
+
+    return bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
+
+
 def system_is_dark() -> bool:
+    if not session_bus_available():
+        return False
     try:
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QGuiApplication
@@ -80,9 +90,12 @@ def system_is_dark() -> bool:
     app = QGuiApplication.instance()
     if app is None:
         return False
-    hints = app.styleHints()
-    scheme = hints.colorScheme()
-    return scheme == Qt.ColorScheme.Dark
+    try:
+        hints = app.styleHints()
+        scheme = hints.colorScheme()
+        return scheme == Qt.ColorScheme.Dark
+    except Exception:
+        return False
 
 
 def stylesheet_for(mode: str) -> str:

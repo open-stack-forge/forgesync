@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -8,6 +9,18 @@ from forgesync import __version__
 from forgesync.autostart import apply_autostart
 from forgesync.config import Store
 from forgesync.paths import config_dir
+
+
+def quiet_portal_logs() -> None:
+    """Skip Qt's xdg-desktop-portal queries when there is no session bus."""
+
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return
+    extra = "qt.qpa.xdgdesktopportal=false;qt.qpa.services=false"
+    existing = os.environ.get("QT_LOGGING_RULES", "").strip()
+    if extra in existing:
+        return
+    os.environ["QT_LOGGING_RULES"] = f"{existing};{extra}" if existing else extra
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -31,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from forgesync.gui.main_window import MainWindow
 
+    quiet_portal_logs()
+    if os.environ.get("FLATPAK_ID"):
+        os.environ.setdefault("BROWSER", "xdg-open")
     qt_argv = sys.argv if argv is None else ["forgesync", *argv]
     app = QApplication.instance() or QApplication(qt_argv)
     app.setApplicationName("ForgeSync")

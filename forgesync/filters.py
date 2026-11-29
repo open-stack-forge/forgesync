@@ -4,6 +4,9 @@ import hashlib
 
 from forgesync.models import normalize_remote_subpath
 
+SHAREPOINT_BACKUP_DIR = ".forgesync-backup"
+SHAREPOINT_BACKUP_FILTER = f"- /{SHAREPOINT_BACKUP_DIR}/**"
+
 
 def filter_lines(paths: list[str]) -> list[str]:
     """Build rclone include rules for the selected remote folders.
@@ -36,6 +39,19 @@ def filter_lines(paths: list[str]) -> list[str]:
                 add(f"+ /{joined}/**")
     add("- *")
     return lines
+
+
+def with_sharepoint_backup_exclusion(lines: list[str]) -> list[str]:
+    """Keep rclone from treating the SharePoint backup folder as part of the sync."""
+
+    exclusion = SHAREPOINT_BACKUP_FILTER
+    if exclusion in lines:
+        return list(lines)
+    if not lines:
+        return [exclusion]
+    if lines[-1] == "- *":
+        return [*lines[:-1], exclusion, "- *"]
+    return [exclusion, *lines]
 
 
 def filters_digest(lines: list[str]) -> str:

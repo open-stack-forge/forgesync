@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from forgesync.config import Store
 from forgesync.gui.add_account import AddAccountDialog
@@ -21,6 +21,7 @@ def test_main_window_and_add_account_open_offscreen(qapp: QApplication, tmp_path
     assert window.tabs.tabText(0) == "Folders"
     assert window.tabs.tabText(1) == "Settings"
     assert window.tabs.tabText(2) == "Conflicts"
+    assert "Merge as text" in [child.text() for child in window.conflicts_panel.findChildren(QPushButton)]
     assert window.activity_title.text() == "Recent activity"
     window.probe_rclone()
     qapp.processEvents()

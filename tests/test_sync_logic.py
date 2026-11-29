@@ -7,7 +7,7 @@ from forgesync.activity import append_activity, format_activity, read_activity
 from forgesync.autostart import apply_autostart, render_autostart
 from forgesync.config import Store
 from forgesync.controller import SyncController
-from forgesync.filters import filter_lines, filters_digest
+from forgesync.filters import filter_lines, filters_digest, with_sharepoint_backup_exclusion
 from forgesync.install_hint import rclone_guidance, suggested_install_command
 from forgesync.logparse import conflict_subject, push_stream, report_from_output
 from forgesync.models import MicrosoftIdentity, SyncAccount, make_remote_name
@@ -89,6 +89,8 @@ def _store(tmp_path: Path) -> Store:
 def test_filters_and_selection_cover_a_nested_folder():
     lines = filter_lines(["Work/Active"])
     assert lines == ["+ /Work/", "+ /Work/Active/", "+ /Work/Active/**", "- *"]
+    assert with_sharepoint_backup_exclusion([]) == ["- /.forgesync-backup/**"]
+    assert with_sharepoint_backup_exclusion(lines)[-2:] == ["- /.forgesync-backup/**", "- *"]
     assert normalize_selection(["Work/Active", "Work"]) == ["Work"]
     selected = with_check(["Notes"], "Work")
     assert with_uncheck(selected, "Notes") == ["Work"]
@@ -102,6 +104,10 @@ def test_planner_uses_resync_then_conflict_suffixes(tmp_path: Path):
     assert first.resync is True
     assert "--resync-mode" in first.argv
     assert "--drive-skip-gdocs" not in first.argv
+    assert "--backup-dir1" in first.argv
+    assert first.argv[first.argv.index("--backup-dir2") + 1].endswith(":.forgesync-backup")
+    backup_filter = (store.directory / "work" / account.id / "filters.txt").read_text(encoding="utf-8")
+    assert "- /.forgesync-backup/**" in backup_filter
     account.bootstrapped = True
     account.filters_hash = first.filters_hash
     account.sync_entire_drive = False
