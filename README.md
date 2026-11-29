@@ -1,6 +1,6 @@
 # ForgeSync
 
-ForgeSync is a free, open-source Linux desktop app that keeps a local folder in step with Google Drive, OneDrive, or a SharePoint document library. It is a two-way sync client: edits on either side are copied to the other. The window is a PySide6 (Qt) application. [rclone](https://rclone.org/) does the sign-in and the file transfer, using `rclone bisync` for two-way sync.
+ForgeSync is a free, open-source Linux desktop app that keeps a local folder in step with Google Drive, OneDrive, or a SharePoint document library. It is a two-way sync client: edits on either side are copied to the other. The window is a PySide6 (Qt) application. [rclone](https://rclone.org/) does the sign-in and the file transfer, using `rclone bisync` for two-way sync. Maintainer: Open Stack Forge \<info@openstackforge.ca\>.
 
 The screenshots below are rendered offscreen with sample accounts, not a live cloud. Light and dark are both built in, and Preferences can follow the system theme.
 
@@ -135,6 +135,8 @@ QT_QPA_PLATFORM=offscreen pytest
 
 The tests cover configuration, Microsoft drive types, SharePoint path and command building, bisync arguments, log parsing, the scheduler, instant-sync debounce and follow-up, a real folder watch, themes, and an offscreen window. They do not sign in to Google or Microsoft.
 
+Git commits in this repository use Open Stack Forge \<info@openstackforge.ca\>.
+
 Regenerate the sample screenshot with:
 
 ```bash
@@ -143,9 +145,9 @@ QT_QPA_PLATFORM=offscreen python3 scripts/render_screenshot.py
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Maintainer: Open Stack Forge \<info@openstackforge.ca\>.
 
-rclone is a separate project under the MIT license. PySide6 is the Qt for Python binding and is available under the LGPL and GPL; ForgeSync runs it as a library and does not combine its source into this tree.
+rclone, PySide6, shiboken6, Qt, and watchdog are separate projects. The `.deb`, `.rpm`, and Flatpak ship copies of them. Their copyright notices, licences, and notes on replacing the dynamically linked Qt/PySide6 libraries are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Packaged installs put that file in `/usr/share/doc/forgesync` and `/opt/forgesync/share/doc`, or `/app/share/doc/forgesync` in the Flatpak. Full Apache, LGPL, and GPL texts are in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES/).
 
 ## Known limits
 

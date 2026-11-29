@@ -2,8 +2,8 @@
 """Write Flatpak app-info catalog XML with bundled screenshot media.
 
 flatpak-builder's default appstream-compose step needs public HTTPS screenshot
-URLs. This repository is private, so those URLs 404. Bundling the PNGs next to
-the catalog lets software centers show the screenshots from the app itself.
+URLs. Bundling the PNGs next to the catalog lets software centers show them
+without depending on a hosted image.
 """
 
 from __future__ import annotations
@@ -65,10 +65,12 @@ def compose(prefix: Path) -> Path:
         if name is not None:
             child = ET.SubElement(copied, "name")
             child.text = (name.text or "").strip()
-    for tag in ("description", "launchable", "releases", "content_rating"):
+    for tag in ("update_contact", "description", "launchable", "releases", "content_rating"):
         node = source_root.find(tag)
         if node is not None:
             component.append(ET.fromstring(ET.tostring(node, encoding="utf-8")))
+    for url in source_root.findall("url"):
+        component.append(ET.fromstring(ET.tostring(url, encoding="utf-8")))
 
     icon = ET.SubElement(component, "icon", type="cached", width="128", height="128")
     icon.text = f"{APP_ID}.png"

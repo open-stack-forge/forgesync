@@ -7,8 +7,8 @@ sdk: org.kde.Sdk
 base: io.qt.PySide.BaseApp
 base-version: "6.11"
 command: forgesync
-# Default compose wants public HTTPS screenshot URLs. This repo is private, so
-# packaging/compose-appstream.py writes catalog XML with bundled PNG media.
+# Default compose wants public HTTPS screenshot URLs. The catalog writer
+# bundles local PNG media instead of depending on a hosted screenshot URL.
 appstream-compose: false
 build-options:
   env:
@@ -72,6 +72,11 @@ modules:
       - install -Dm644 packaging/ca.openstackforge.ForgeSync.png /app/share/icons/hicolor/128x128/apps/ca.openstackforge.ForgeSync.png
       - install -Dm644 docs/screenshot-light.png /app/share/forgesync/screenshot-light.png
       - install -Dm644 docs/screenshot-dark.png /app/share/forgesync/screenshot-dark.png
+      - install -Dm644 LICENSE /app/share/doc/forgesync/LICENSE
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/doc/forgesync/THIRD_PARTY_NOTICES.md
+      - install -d /app/share/doc/forgesync/licenses
+      - install -m644 THIRD_PARTY_LICENSES/Apache-2.0.txt THIRD_PARTY_LICENSES/GPL-3.0.txt THIRD_PARTY_LICENSES/LGPL-3.0.txt THIRD_PARTY_LICENSES/rclone-MIT.txt /app/share/doc/forgesync/licenses/
+      - test -f /app/share/doc/forgesync/THIRD_PARTY_NOTICES.md
       - python3 packaging/compose-appstream.py --prefix /app
     sources:
       - type: dir
