@@ -4,14 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgesync"
-version = "0.1.0"
+version = "0.2.0"
 description = "Two-way folder sync for Google Drive, OneDrive, and SharePoint on Linux"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [{name = "Open Stack Forge", email = "cgould@openstackforge.ca"}]
 keywords = ["sync", "rclone", "onedrive", "google-drive", "sharepoint"]
-dependencies = ["PySide6>=6.6"]
+dependencies = [
+    "PySide6-Essentials>=6.6",
+    "PySide6-Addons>=6.6",
+    "watchdog>=4.0",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]

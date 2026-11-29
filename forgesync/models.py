@@ -109,6 +109,32 @@ def normalize_interval(minutes: int) -> int:
     return minutes
 
 
+def normalize_poll_seconds(seconds: int) -> int:
+    if isinstance(seconds, bool) or not isinstance(seconds, int):
+        raise ConfigError("Remote poll must be a whole number of seconds")
+    if seconds < 15 or seconds > 3600:
+        raise ConfigError("Remote poll must be between 15 and 3600 seconds")
+    return seconds
+
+
+def normalize_debounce_seconds(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError("Local debounce must be a number of seconds")
+    seconds = float(value)
+    if seconds < 2 or seconds > 5:
+        raise ConfigError("Local debounce must be between 2 and 5 seconds")
+    return seconds
+
+
+def normalize_theme(value: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError("Theme must be system, light, or dark")
+    key = value.strip().lower()
+    if key not in {"system", "light", "dark"}:
+        raise ConfigError("Theme must be system, light, or dark")
+    return key
+
+
 def _as_bool(value: object, label: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{label} must be true or false")
@@ -138,6 +164,10 @@ class Settings:
     microsoft_client_id: str = ""
     microsoft_client_secret: str = ""
     bwlimit: str = ""
+    instant_sync: bool = True
+    remote_poll_seconds: int = 60
+    local_debounce_seconds: float = 3.0
+    theme: str = "system"
 
     def to_dict(self) -> dict:
         return {
@@ -152,6 +182,10 @@ class Settings:
             "microsoft_client_id": self.microsoft_client_id,
             "microsoft_client_secret": self.microsoft_client_secret,
             "bwlimit": self.bwlimit,
+            "instant_sync": self.instant_sync,
+            "remote_poll_seconds": self.remote_poll_seconds,
+            "local_debounce_seconds": self.local_debounce_seconds,
+            "theme": self.theme,
         }
 
     @classmethod
@@ -161,7 +195,7 @@ class Settings:
         settings = cls()
         if "sync_interval_minutes" in data:
             settings.sync_interval_minutes = normalize_interval(data["sync_interval_minutes"])
-        for key in ("launch_at_login", "start_minimized", "paused"):
+        for key in ("launch_at_login", "start_minimized", "paused", "instant_sync"):
             if key in data:
                 setattr(settings, key, _as_bool(data[key], key))
         for key in (
@@ -181,6 +215,12 @@ class Settings:
             if isinstance(value, bool) or not isinstance(value, int) or value < 50 or value > 100000:
                 raise ConfigError("max_log_entries is out of range")
             settings.max_log_entries = value
+        if "remote_poll_seconds" in data:
+            settings.remote_poll_seconds = normalize_poll_seconds(data["remote_poll_seconds"])
+        if "local_debounce_seconds" in data:
+            settings.local_debounce_seconds = normalize_debounce_seconds(data["local_debounce_seconds"])
+        if "theme" in data:
+            settings.theme = normalize_theme(data["theme"])
         return settings
 
 

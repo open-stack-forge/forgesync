@@ -19,16 +19,26 @@ def due_account_ids(
     now: datetime,
     interval_minutes: int,
     global_pause: bool,
+    instant_sync: bool = False,
+    remote_poll_seconds: int = 60,
 ) -> list[str]:
     """Return armed accounts whose periodic sync is due.
 
     Accounts stay idle until the user runs the first sync, which arms them.
+    With instant sync, the window is the short remote poll instead of the slow interval.
     """
 
-    if global_pause or interval_minutes <= 0:
+    if global_pause:
         return []
+    if instant_sync:
+        if remote_poll_seconds <= 0:
+            return []
+        window = timedelta(seconds=remote_poll_seconds)
+    else:
+        if interval_minutes <= 0:
+            return []
+        window = timedelta(minutes=interval_minutes)
     due: list[str] = []
-    window = timedelta(minutes=interval_minutes)
     for account in accounts:
         if not account.enabled or account.paused or not account.armed:
             continue

@@ -63,6 +63,7 @@ def next_sync_phrase(
     interval_minutes: int,
     paused: bool,
     running_name: str | None,
+    poll_seconds: int | None = None,
 ) -> str:
     if not rclone_phrase_ready(paused=paused, running_name=running_name):
         if paused:
@@ -79,15 +80,46 @@ def next_sync_phrase(
         last = parse_iso(account.last_sync_at)
     except ValueError:
         return "Sync is due"
-    nxt = last + timedelta(minutes=interval_minutes)
+    window = timedelta(seconds=poll_seconds) if poll_seconds else timedelta(minutes=interval_minutes)
+    nxt = last + window
     if nxt <= now:
         return "Sync is due"
-    minutes = max(1, int((nxt - now).total_seconds() // 60))
+    remaining = int((nxt - now).total_seconds())
+    if poll_seconds and remaining < 90:
+        return f"Next cloud check in {max(1, remaining)} s"
+    minutes = max(1, remaining // 60)
     return f"Next sync in {minutes} min"
 
 
 def rclone_phrase_ready(*, paused: bool, running_name: str | None) -> bool:
     return not paused and not running_name
+
+
+def relative_time(when: datetime, now: datetime) -> str:
+    seconds = int((now - when).total_seconds())
+    if seconds < 45:
+        return "just now"
+    if seconds < 3600:
+        minutes = max(1, seconds // 60)
+        unit = "min" if minutes == 1 else "min"
+        return f"{minutes} {unit} ago"
+    if seconds < 86400:
+        hours = max(1, seconds // 3600)
+        unit = "hr" if hours == 1 else "hr"
+        return f"{hours} {unit} ago"
+    days = max(1, seconds // 86400)
+    unit = "day" if days == 1 else "days"
+    return f"{days} {unit} ago"
+
+
+def activity_mark(level: str) -> str:
+    return {
+        "success": "OK",
+        "error": "Err",
+        "conflict": "Both",
+        "warning": "Warn",
+        "info": "Run",
+    }.get(level, "Run")
 
 
 def suggested_local_folder(name: str, disambiguator: str = "") -> str:

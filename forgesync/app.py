@@ -30,14 +30,12 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from forgesync.gui.main_window import MainWindow
-    from forgesync.gui.theme import STYLESHEET
 
     qt_argv = sys.argv if argv is None else ["forgesync", *argv]
     app = QApplication.instance() or QApplication(qt_argv)
     app.setApplicationName("ForgeSync")
     app.setOrganizationName("OpenStackForge")
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLESHEET)
 
     directory = config_dir() if not args.config_dir else Path(args.config_dir)
     store = Store(directory)

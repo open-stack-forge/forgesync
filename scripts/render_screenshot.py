@@ -32,6 +32,7 @@ def main() -> int:
     google_id = "b" * 32
     library_id = "c" * 32
     now = datetime.now(timezone.utc) - timedelta(minutes=4)
+    recent = datetime.now(timezone.utc) - timedelta(seconds=12)
     store.add_identity(
         MicrosoftIdentity(
             id=identity,
@@ -50,7 +51,7 @@ def main() -> int:
             armed=True,
             bootstrapped=True,
             last_status="ok",
-            last_sync_at=now.isoformat(),
+            last_sync_at=recent.isoformat(),
             last_message="Sync finished",
         ),
         save=False,
@@ -73,7 +74,7 @@ def main() -> int:
             armed=True,
             bootstrapped=True,
             last_status="ok",
-            last_sync_at=now.isoformat(),
+            last_sync_at=recent.isoformat(),
             last_message="Sync finished",
         )
     )
@@ -118,17 +119,23 @@ def main() -> int:
     window.controller.rclone_override = ""
     window.tabs.setCurrentIndex(0)
     window.refresh_status()
-    window.resize(1120, 740)
-    window.show()
-    app.processEvents()
-    image = QImage(window.size(), QImage.Format.Format_ARGB32)
-    image.fill(0xFFF7F5F2)
-    window.render(image)
-    destination = ROOT / "docs" / "screenshot.png"
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if not image.save(str(destination)):
-        raise SystemExit(f"Could not write {destination}")
-    print(destination)
+
+    def grab(preference: str, filename: str, fill: int) -> None:
+        window.set_theme_preference(preference)
+        window.resize(1120, 740)
+        window.show()
+        app.processEvents()
+        image = QImage(window.size(), QImage.Format.Format_ARGB32)
+        image.fill(fill)
+        window.render(image)
+        destination = ROOT / "docs" / filename
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not image.save(str(destination)):
+            raise SystemExit(f"Could not write {destination}")
+        print(destination)
+
+    grab("light", "screenshot-light.png", 0xFFF3F5F8)
+    grab("dark", "screenshot-dark.png", 0xFF12141A)
     return 0
 
 

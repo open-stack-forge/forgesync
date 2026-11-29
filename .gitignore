@@ -4,6 +4,10 @@ __pycache__/
 .venv/
 *.egg-info/
 dist/
+dist-packages/
+packaging/payload/
+packaging/nfpm
+packaging/nfpm.yaml
 build/
 .netlify/
 .coverage

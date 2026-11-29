@@ -38,6 +38,8 @@ class SyncController:
         self._stop_requested = False
         self._subscribers: list[Callable[..., None]] = []
         self.rclone_override: str | None = None
+        self._follow_up: set[str] = set()
+        self._running_follow_up = False
 
     def subscribe(self, callback: Callable[..., None]) -> None:
         self._subscribers.append(callback)
@@ -60,6 +62,7 @@ class SyncController:
         self.store.settings.paused = True
         self.store.save()
         self.queue.clear()
+        self._follow_up.clear()
         self._stop_requested = self.runner.running()
         if self.runner.running():
             self.runner.stop()
@@ -81,7 +84,11 @@ class SyncController:
         if reason == "manual" and not account.armed:
             account.armed = True
             self.store.replace_account(account)
+        if reason != "manual" and not account.armed:
+            return False
         if self.current is not None and self.current.account_id == account_id:
+            if not self._running_follow_up:
+                self._follow_up.add(account_id)
             return True
         if any(queued_id == account_id for queued_id, _reason in self.queue):
             return True
@@ -103,6 +110,8 @@ class SyncController:
             now=self.clock(),
             interval_minutes=self.store.settings.sync_interval_minutes,
             global_pause=False,
+            instant_sync=self.store.settings.instant_sync,
+            remote_poll_seconds=self.store.settings.remote_poll_seconds,
         )
         for account_id in due:
             self.request(account_id, reason="periodic")
@@ -113,6 +122,7 @@ class SyncController:
         if self.store.settings.paused or not self.queue:
             return
         account_id, reason = self.queue.pop(0)
+        self._running_follow_up = False
         account = self.store.get_account(account_id)
         if account is None or account.paused or not account.enabled:
             self._pump()
@@ -144,6 +154,9 @@ class SyncController:
             self._pump()
             return
         self.current = planned
+        self._running_follow_up = reason == "follow-up"
+        if self._running_follow_up:
+            self._follow_up.discard(account_id)
         self.live_lines = []
         account.last_status = "running"
         self.store.replace_account(account)
@@ -173,11 +186,15 @@ class SyncController:
         self.current = None
         account = self.store.get_account(account_id)
         stopped = self._stop_requested
+        was_follow_up = self._running_follow_up
         self._stop_requested = False
+        self._running_follow_up = False
         if account is None:
+            self._follow_up.discard(account_id)
             self._pump()
             return
         if stopped:
+            self._follow_up.discard(account_id)
             account.last_status = "idle"
             account.last_message = "Stopped because syncing was paused"
             self.store.replace_account(account)
@@ -202,6 +219,12 @@ class SyncController:
         self.store.replace_account(account)
         self._log(account, level, report.summary)
         self._notify("finished")
+        if account_id in self._follow_up and not was_follow_up and not self.store.settings.paused:
+            self._follow_up.discard(account_id)
+            if not any(queued_id == account_id for queued_id, _reason in self.queue):
+                self.queue.append((account_id, "follow-up"))
+        else:
+            self._follow_up.discard(account_id)
         self._pump()
 
     def _record_conflict(self, account, message: str) -> None:
@@ -243,6 +266,11 @@ class SyncController:
             },
             max_entries=self.store.settings.max_log_entries,
         )
+
+    def busy_for(self, account_id: str) -> bool:
+        if self.current is not None and self.current.account_id == account_id:
+            return True
+        return any(queued_id == account_id for queued_id, _reason in self.queue)
 
     def _resolve_rclone(self) -> str | None:
         if self.rclone_override is not None:

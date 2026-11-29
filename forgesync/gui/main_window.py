@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, Qt, QSize, QTimer, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -15,11 +16,12 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QSplitter,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -29,16 +31,20 @@ from forgesync.autostart import apply_autostart
 from forgesync.controller import SyncController
 from forgesync.filters import filter_lines, filters_digest
 from forgesync.gui.add_account import AddAccountDialog
+from forgesync.gui.cards import AccountCard, ActivityRow
 from forgesync.gui.folder_browser import FolderBrowser
-from forgesync.gui.icons import app_icon, provider_icon
+from forgesync.gui.icons import app_icon
 from forgesync.gui.jobs import CapturedRun, ProcessRunner
 from forgesync.gui.preferences import PreferencesDialog
-from forgesync.gui.theme import STYLESHEET
+from forgesync.gui.theme import apply_application_theme
 from forgesync.gui.tray import TrayIcon
+from forgesync.instant import Debouncer
 from forgesync.install_hint import rclone_guidance, read_os_release
+from forgesync.localwatch import FolderWatch
 from forgesync.models import ConfigError, normalize_local_path, normalize_name
-from forgesync.present import account_subtitle, describe_status, next_sync_phrase, provider_label
+from forgesync.present import account_subtitle, describe_status, next_sync_phrase, provider_label, relative_time
 from forgesync.rclone_cmd import build_config_delete, build_lsf_command, build_version_command, find_rclone, parse_lsf_dirs
+from forgesync.schedule import parse_iso
 
 
 class MainWindow(QMainWindow):
@@ -48,8 +54,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("ForgeSync")
         self.setWindowIcon(app_icon())
         self.resize(1120, 740)
-        self.setStyleSheet(STYLESHEET)
         self._quitting = False
+        self._resolved_theme = "light"
         self._filling = False
         self._jobs: list[CapturedRun] = []
         self._lsf: CapturedRun | None = None
@@ -71,6 +77,8 @@ class MainWindow(QMainWindow):
 
         self.account_list = QListWidget()
         self.account_list.setObjectName("accounts")
+        self.account_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.account_list.setSpacing(4)
         self.account_list.currentItemChanged.connect(lambda *_: self._show_selected())
         add_button = QPushButton("Add account")
         add_button.setObjectName("addAccountButton")
@@ -84,11 +92,14 @@ class MainWindow(QMainWindow):
         brand_sub.setObjectName("brandSub")
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setMinimumWidth(240)
-        sidebar.setMaximumWidth(320)
+        sidebar.setMinimumWidth(280)
+        sidebar.setMaximumWidth(340)
         side_layout = QVBoxLayout(sidebar)
+        side_layout.setContentsMargins(16, 18, 16, 16)
+        side_layout.setSpacing(8)
         side_layout.addWidget(brand)
         side_layout.addWidget(brand_sub)
+        side_layout.addSpacing(8)
         side_layout.addWidget(self.account_list, 1)
         side_layout.addWidget(add_button)
         side_layout.addWidget(prefs_button)
@@ -104,11 +115,23 @@ class MainWindow(QMainWindow):
         self.sync_all_button.clicked.connect(self.sync_all)
         self.pause_button = QPushButton("Pause syncing")
         self.pause_button.clicked.connect(self.toggle_pause)
+        self.theme_button = QToolButton()
+        self.theme_button.setObjectName("themeToggle")
+        self.theme_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.theme_button.setToolTip("Theme")
+        theme_menu = QMenu(self.theme_button)
+        theme_menu.addAction("Light", lambda: self.set_theme_preference("light"))
+        theme_menu.addAction("Dark", lambda: self.set_theme_preference("dark"))
+        theme_menu.addAction("Follow system", lambda: self.set_theme_preference("system"))
+        self.theme_button.setMenu(theme_menu)
         header = QHBoxLayout()
+        header.setSpacing(8)
         titles = QVBoxLayout()
+        titles.setSpacing(2)
         titles.addWidget(self.account_title)
         titles.addWidget(self.account_subtitle)
         header.addLayout(titles, 1)
+        header.addWidget(self.theme_button)
         header.addWidget(self.sync_button)
         header.addWidget(self.sync_all_button)
         header.addWidget(self.pause_button)
@@ -124,10 +147,10 @@ class MainWindow(QMainWindow):
 
         self.activity_title = QLabel("Recent activity")
         self.activity_title.setObjectName("activityTitle")
-        self.activity_log = QPlainTextEdit()
-        self.activity_log.setObjectName("activityLog")
-        self.activity_log.setReadOnly(True)
-        self.activity_log.setMaximumBlockCount(400)
+        self.activity_list = QListWidget()
+        self.activity_list.setObjectName("activityFeed")
+        self.activity_list.setFrameShape(QFrame.Shape.NoFrame)
+        self.activity_list.setSpacing(2)
         self.conflict_line = QLabel("")
         self.conflict_line.setWordWrap(True)
         dismiss = QPushButton("Dismiss conflicts for this account")
@@ -135,16 +158,25 @@ class MainWindow(QMainWindow):
         activity = QFrame()
         activity.setObjectName("activityPane")
         activity_layout = QVBoxLayout(activity)
+        activity_layout.setContentsMargins(14, 12, 14, 12)
         activity_layout.addWidget(self.activity_title)
-        activity_layout.addWidget(self.activity_log, 1)
+        activity_layout.addWidget(self.activity_list, 1)
         activity_layout.addWidget(self.conflict_line)
         activity_layout.addWidget(dismiss)
-        activity.setMinimumHeight(160)
+        activity.setMinimumHeight(190)
+
+        content = QFrame()
+        content.setObjectName("contentCard")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(8, 4, 8, 8)
+        content_layout.addWidget(self.tabs)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(16, 16, 16, 12)
+        right_layout.setSpacing(12)
         right_layout.addLayout(header)
-        right_layout.addWidget(self.tabs, 1)
+        right_layout.addWidget(content, 1)
         right_layout.addWidget(activity)
 
         splitter = QSplitter()
@@ -168,13 +200,24 @@ class MainWindow(QMainWindow):
             self.tray.show()
 
         self._timer = QTimer(self)
-        self._timer.setInterval(30_000)
+        self._timer.setInterval(10_000)
         self._timer.timeout.connect(self.controller.tick)
         self._timer.start()
+
+        self._debouncer = Debouncer(self.store.settings.local_debounce_seconds)
+        self._watch_hub = _WatchHub(self)
+        self._watch_hub.changed.connect(self._queue_watch_event)
+        self._folder_watch = FolderWatch(lambda account_id, path: self._watch_hub.changed.emit(account_id, path))
+        self._pending_watch: list[tuple[str, str]] = []
+        self._debounce_timer = QTimer(self)
+        self._debounce_timer.setInterval(400)
+        self._debounce_timer.timeout.connect(self._drain_local_changes)
+        self._debounce_timer.start()
 
         self.reload_accounts()
         self.refresh_activity()
         self.refresh_status()
+        self.apply_theme()
         if self.store.settings.launch_at_login:
             apply_autostart(True)
         if probe_rclone and not assume_rclone:
@@ -220,10 +263,13 @@ class MainWindow(QMainWindow):
         self.account_list.clear()
         chosen = None
         for account in self.store.accounts:
-            item = QListWidgetItem(f"{account.name}\n{account_subtitle(account)}")
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, account.id)
-            item.setIcon(provider_icon(account.provider, account.drive_type))
+            item.setSizeHint(QSize(1, 64))
             self.account_list.addItem(item)
+            card = AccountCard(account)
+            card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.account_list.setItemWidget(item, card)
             if account.id == select_id:
                 chosen = item
         self.account_list.blockSignals(False)
@@ -233,6 +279,8 @@ class MainWindow(QMainWindow):
             self.account_list.setCurrentRow(0)
         else:
             self._show_selected()
+        self._mark_account_selection()
+        self._sync_folder_watch()
         self.refresh_tray()
 
     def _selected_id(self) -> str | None:
@@ -269,6 +317,7 @@ class MainWindow(QMainWindow):
         self.meta_label.setText(self._meta_text(account))
         self.browser.set_account(account)
         self._filling = False
+        self._mark_account_selection()
         self.refresh_activity()
         if self.rclone_bin and account.remote:
             self._browse_remote("")
@@ -493,12 +542,31 @@ class MainWindow(QMainWindow):
     def open_preferences(self) -> None:
         dialog = PreferencesDialog(self.store, self)
         if dialog.exec():
+            self._debouncer.delay = self.store.settings.local_debounce_seconds
+            self.apply_theme()
+            self._sync_folder_watch()
             self.probe_rclone()
             self.refresh_status()
 
     def refresh_activity(self) -> None:
-        events = read_activity(self.store.directory, limit=200)
-        self.activity_log.setPlainText("\n".join(format_activity(event) for event in events))
+        from datetime import datetime, timezone
+
+        events = read_activity(self.store.directory, limit=80)
+        now = datetime.now(timezone.utc)
+        self.activity_list.clear()
+        for event in reversed(events):
+            level = str(event.get("level") or "info")
+            try:
+                when = relative_time(parse_iso(str(event.get("time") or "")), now)
+            except (TypeError, ValueError):
+                when = ""
+            name = str(event.get("account_name") or "ForgeSync")
+            message = f"{name}  {event.get('message') or ''}".strip()
+            item = QListWidgetItem()
+            row = ActivityRow(level, when, message)
+            item.setSizeHint(row.sizeHint())
+            self.activity_list.addItem(item)
+            self.activity_list.setItemWidget(item, row)
         self.refresh_conflicts()
 
     def refresh_conflicts(self) -> None:
@@ -548,6 +616,7 @@ class MainWindow(QMainWindow):
                 interval_minutes=self.store.settings.sync_interval_minutes,
                 paused=bool(snap["paused"]),
                 running_name=snap["running_name"],
+                poll_seconds=self.store.settings.remote_poll_seconds if self.store.settings.instant_sync else None,
             )
         except (ValueError, TypeError):
             phrase = text
@@ -598,8 +667,69 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    def set_theme_preference(self, preference: str) -> None:
+        self.store.settings.theme = preference
+        self.store.save()
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            return
+        self._resolved_theme = apply_application_theme(app, self.store.settings.theme)
+        self.theme_button.setText("☾" if self._resolved_theme == "dark" else "☀")
+        hints = app.styleHints()
+        signal = getattr(hints, "colorSchemeChanged", None)
+        if signal is not None and not getattr(self, "_scheme_connected", False):
+            signal.connect(self._system_scheme_changed)
+            self._scheme_connected = True
+        self._mark_account_selection()
+
+    def _system_scheme_changed(self, *_args) -> None:
+        if self.store.settings.theme == "system":
+            self.apply_theme()
+
+    def _mark_account_selection(self) -> None:
+        current = self.account_list.currentItem()
+        for index in range(self.account_list.count()):
+            item = self.account_list.item(index)
+            card = self.account_list.itemWidget(item)
+            if isinstance(card, AccountCard):
+                card.set_selected(item is current)
+
+    def _queue_watch_event(self, account_id: str, path: str) -> None:
+        self._pending_watch.append((account_id, path))
+
+    def _drain_local_changes(self) -> None:
+        pending = self._pending_watch
+        self._pending_watch = []
+        if not self.store.settings.instant_sync:
+            return
+        now = time.monotonic()
+        for account_id, _path in pending:
+            if self.controller.busy_for(account_id):
+                self.controller.request(account_id, reason="local")
+            else:
+                self._debouncer.push(account_id, now)
+        for account_id in self._debouncer.ready(now):
+            self.controller.request(account_id, reason="local")
+
+    def _sync_folder_watch(self) -> None:
+        if not self.store.settings.instant_sync:
+            self._folder_watch.replace({})
+            return
+        folders = {
+            account.id: account.local_path
+            for account in self.store.accounts
+            if account.enabled and not account.paused and account.armed and account.local_path
+        }
+        self._folder_watch.replace(folders)
+
     def quit_app(self) -> None:
         self._quitting = True
+        self._folder_watch.stop()
         if self.runner.running():
             self.runner.stop()
         if self.tray is not None:
@@ -616,7 +746,12 @@ class MainWindow(QMainWindow):
             self.hide()
             event.ignore()
             return
+        self._folder_watch.stop()
         event.accept()
+
+
+class _WatchHub(QObject):
+    changed = Signal(str, str)
 
 
 def QSystemTrayIcon_Trigger():
