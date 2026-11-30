@@ -1,5 +1,6 @@
 # ForgeSync Flatpak. PySide6 comes from io.qt.PySide.BaseApp so the bundle
-# does not vendor a second copy of Qt. rclone is the official static binary.
+# does not vendor a second copy of Qt. librclone is the c-shared library;
+# the official static rclone binary stays as a fallback.
 id: ca.openstackforge.ForgeSync
 runtime: org.kde.Platform
 runtime-version: "6.11"
@@ -16,8 +17,8 @@ build-options:
     BASEAPP_REMOVE_PYWEBENGINE: "1"
     BASEAPP_DISABLE_NUMPY: "1"
 finish-args:
-  # rclone authorize listens on 127.0.0.1:53682. Sharing the network
-  # namespace lets the host browser complete that localhost redirect.
+  # Native OAuth opens HTTPS identity-provider URLs and listens on
+  # 127.0.0.1:53682 for the rclone-registered loopback redirect.
   - --share=network
   # Portals and the system tray need the session bus.
   - --share=ipc
@@ -35,16 +36,25 @@ finish-args:
   - --filesystem=xdg-config/rclone:create
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.Notifications
-  # OpenURI is an interface on org.freedesktop.portal.Desktop. xdg-open in
-  # the sandbox uses that portal to launch the host browser for sign-in.
+  # OpenURI is an interface on org.freedesktop.portal.Desktop. Qt, gio,
+  # and xdg-open use that portal to launch the host browser for HTTPS sign-in.
   - --talk-name=org.freedesktop.portal.Desktop
   - --talk-name=org.freedesktop.portal.OpenURI
   - --talk-name=org.freedesktop.portal.Settings
   - --talk-name=org.freedesktop.portal.FileChooser
   - --env=BROWSER=xdg-open
+  - --env=FORGESYNC_LIBRCLONE=/app/lib/librclone.so
 cleanup-commands:
   - /app/cleanup-BaseApp.sh
 modules:
+  - name: librclone
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 librclone.so /app/lib/librclone.so
+    sources:
+      - type: file
+        path: librclone.so
+
   - name: rclone
     buildsystem: simple
     build-commands:

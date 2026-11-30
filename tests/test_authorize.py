@@ -1,4 +1,3 @@
-import importlib.util
 import os
 import subprocess
 import time
@@ -18,6 +17,7 @@ from forgesync.authproc import (
 from forgesync.config import Store
 from forgesync.gui.add_account import AddAccountDialog
 from forgesync.gui.jobs import CapturedRun
+from forgesync.gui.main_window import MainWindow
 from forgesync.oauth import extract_auth_url
 
 
@@ -25,15 +25,7 @@ NOTICE = (
     "2026/11/30 12:00:29 NOTICE: Please go to the following link: "
     "http://127.0.0.1:53682/auth?state=abc123\n"
 )
-
-
-def _load_check_authorize():
-    path = Path(__file__).resolve().parents[1] / "packaging" / "check-authorize.py"
-    spec = importlib.util.spec_from_file_location("check_authorize", path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+GOOGLE_URL = "https://accounts.google.com/o/oauth2/auth?client_id=test&state=abc"
 
 
 def _wait_until(qapp: QApplication, predicate, timeout: float = 5.0) -> None:
@@ -61,7 +53,7 @@ def _fake_rclone(path: Path, notice: str = NOTICE) -> Path:
 def _holding_rclone(path: Path) -> Path:
     path.write_text(
         "#!/usr/bin/env python3\n"
-        "import socket, sys, time\n"
+        "import socket, time\n"
         "sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
         "sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
         f"sock.bind(('127.0.0.1', {AUTH_PORT}))\n"
@@ -71,6 +63,30 @@ def _holding_rclone(path: Path) -> Path:
     )
     path.chmod(0o755)
     return path
+
+
+class FakeFlow:
+    def __init__(self, provider, client_id="", client_secret="", **_kwargs) -> None:
+        self.provider = provider
+        self.redirect = "http://127.0.0.1:53682/"
+        self._stop = False
+        self.closed = False
+
+    def authorization_url(self) -> str:
+        return GOOGLE_URL
+
+    def wait(self, timeout=None) -> str:
+        while not self._stop:
+            time.sleep(0.05)
+        raise RuntimeError("cancelled")
+
+    def close(self) -> None:
+        self._stop = True
+        self.closed = True
+
+
+def boom_factory(*_args, **_kwargs):
+    raise RuntimeError("oauth exploded")
 
 
 def test_extract_auth_url_from_rclone_notice():
@@ -135,7 +151,7 @@ def test_stop_authorize_pids_releases_port(tmp_path: Path):
         assert proc.pid in [item.pid for item in found]
         leftover = stop_pids([proc.pid])
         proc.wait(timeout=2)
-        leftover = [pid for pid in leftover if Path(f"/proc/{pid}/cmdline").exists()]
+        leftover = [pid for pid in leftover if Path(f"/proc/{pid}").exists()]
         assert leftover == []
         assert wait_for_port_free()
         assert not is_auth_port_busy()
@@ -162,7 +178,7 @@ def test_captured_run_emits_stderr_before_exit(qapp: QApplication, tmp_path: Pat
     assert finished == []
 
 
-def test_sign_in_shows_url_and_opens_browser(qapp: QApplication, tmp_path: Path, monkeypatch):
+def test_sign_in_shows_https_url_and_opens_browser(qapp: QApplication, tmp_path: Path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     opened: list[str] = []
     boxes: list[str] = []
@@ -171,96 +187,88 @@ def test_sign_in_shows_url_and_opens_browser(qapp: QApplication, tmp_path: Path,
         "forgesync.gui.add_account.QMessageBox.critical",
         lambda *args, **kwargs: boxes.append(str(args)),
     )
-    binary = _fake_rclone(tmp_path / "rclone")
     store = Store(tmp_path / "config")
     store.load()
-    dialog = AddAccountDialog(store, str(binary))
+    dialog = AddAccountDialog(store, None, oauth_factory=FakeFlow)
     dialog.show()
     qapp.processEvents()
     dialog.google_button.click()
     qapp.processEvents()
     dialog._google_sign_in()
     _wait_until(qapp, lambda: bool(dialog._auth_url))
-    assert dialog._auth_url == "http://127.0.0.1:53682/auth?state=abc123"
+    assert dialog._auth_url == GOOGLE_URL
     assert dialog.auth_url_edit.text() == dialog._auth_url
-    assert opened == [dialog._auth_url]
-    assert NOTICE.strip() in dialog.auth_output.toPlainText()
+    assert opened == [GOOGLE_URL]
     assert "authorize url" in log_path().read_text(encoding="utf-8")
     dialog.close()
     qapp.processEvents()
-    assert dialog._auth_job is None or not dialog._auth_job.running()
+    assert dialog._oauth is None or dialog._oauth.closed
 
 
-def test_sign_in_without_rclone_shows_error(qapp: QApplication, tmp_path: Path, monkeypatch):
+def test_sign_in_exception_shows_dialog_with_log_path(qapp: QApplication, tmp_path: Path, monkeypatch):
     boxes: list[str] = []
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(
         "forgesync.gui.add_account.QMessageBox.critical",
         lambda _parent, title, text: boxes.append(f"{title}\n{text}"),
     )
+    monkeypatch.setattr(
+        "forgesync.gui.errors.QMessageBox.critical",
+        lambda _parent, title, text: boxes.append(f"{title}\n{text}"),
+    )
     store = Store(tmp_path / "config")
     store.load()
-    dialog = AddAccountDialog(store, None)
+    dialog = AddAccountDialog(store, None, oauth_factory=boom_factory)
     dialog.show()
     qapp.processEvents()
-    dialog._google_sign_in()
+    dialog._google_sign_in_clicked()
     qapp.processEvents()
     assert boxes
-    assert "rclone" in boxes[0].lower()
+    assert "oauth exploded" in boxes[-1]
+    assert str(log_path()) in boxes[-1]
     dialog.close()
 
 
-def test_dialog_close_kills_authorize_child(qapp: QApplication, tmp_path: Path, monkeypatch):
-    monkeypatch.setattr("forgesync.gui.add_account.open_target", lambda _url: True)
-    monkeypatch.setattr("forgesync.gui.add_account.QMessageBox.critical", lambda *args, **kwargs: None)
-    binary = _fake_rclone(tmp_path / "rclone")
-    store = Store(tmp_path / "config")
-    store.load()
-    dialog = AddAccountDialog(store, str(binary))
-    dialog.show()
-    qapp.processEvents()
-    dialog._google_sign_in()
-    _wait_until(qapp, lambda: dialog._auth_job is not None and dialog._auth_job.running())
-    pid = int(dialog._auth_job.proc.processId())
-    assert pid > 0
-    assert Path(f"/proc/{pid}").exists()
-    dialog.close()
-    qapp.processEvents()
-    _wait_until(qapp, lambda: not Path(f"/proc/{pid}").exists())
-    assert not Path(f"/proc/{pid}").exists()
-    assert dialog._auth_job is None or not dialog._auth_job.running()
-
-
-def test_second_sign_in_replaces_authorize_child(qapp: QApplication, tmp_path: Path, monkeypatch):
-    monkeypatch.setattr("forgesync.gui.add_account.open_target", lambda _url: True)
-    monkeypatch.setattr("forgesync.gui.add_account.QMessageBox.critical", lambda *args, **kwargs: None)
+def test_add_account_button_shows_error_on_exception(qapp: QApplication, tmp_path: Path, monkeypatch):
+    boxes: list[str] = []
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(
-        "forgesync.gui.add_account.QMessageBox.question",
-        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+        "forgesync.gui.errors.QMessageBox.critical",
+        lambda _parent, title, text: boxes.append(f"{title}\n{text}"),
     )
-    binary = _fake_rclone(tmp_path / "rclone")
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("dialog exploded")
+
+    monkeypatch.setattr("forgesync.gui.main_window.AddAccountDialog", boom)
     store = Store(tmp_path / "config")
     store.load()
-    dialog = AddAccountDialog(store, str(binary))
+    window = MainWindow(store, enable_tray=False, probe_rclone=False)
+    window.show()
+    qapp.processEvents()
+    window._open_add_account_clicked()
+    qapp.processEvents()
+    assert boxes
+    assert "dialog exploded" in boxes[-1]
+    assert str(log_path()) in boxes[-1]
+    window._quitting = True
+    window.close()
+
+
+def test_dialog_close_stops_oauth(qapp: QApplication, tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forgesync.gui.add_account.open_target", lambda _url: True)
+    monkeypatch.setattr("forgesync.gui.add_account.QMessageBox.critical", lambda *args, **kwargs: None)
+    store = Store(tmp_path / "config")
+    store.load()
+    dialog = AddAccountDialog(store, None, oauth_factory=FakeFlow)
     dialog.show()
     qapp.processEvents()
     dialog._google_sign_in()
-    _wait_until(qapp, lambda: dialog._auth_job is not None and dialog._auth_job.running())
-    first = int(dialog._auth_job.proc.processId())
-    dialog._google_sign_in()
-    _wait_until(
-        qapp,
-        lambda: dialog._auth_job is not None
-        and dialog._auth_job.running()
-        and int(dialog._auth_job.proc.processId()) not in {0, first},
-    )
-    second = int(dialog._auth_job.proc.processId())
-    assert first != second
-    _wait_until(qapp, lambda: not Path(f"/proc/{first}").exists())
-    assert not Path(f"/proc/{first}").exists()
-    assert Path(f"/proc/{second}").exists()
+    _wait_until(qapp, lambda: dialog._oauth is not None)
+    flow = dialog._oauth
     dialog.close()
     qapp.processEvents()
-    _wait_until(qapp, lambda: not Path(f"/proc/{second}").exists())
+    assert flow is not None and flow.closed
 
 
 def test_busy_port_offers_to_stop_leftover(qapp: QApplication, tmp_path: Path, monkeypatch):
@@ -279,7 +287,7 @@ def test_busy_port_offers_to_stop_leftover(qapp: QApplication, tmp_path: Path, m
         assert is_auth_port_busy()
         store = Store(tmp_path / "config")
         store.load()
-        dialog = AddAccountDialog(store, str(tmp_path / "rclone"))
+        dialog = AddAccountDialog(store, str(tmp_path / "rclone"), oauth_factory=FakeFlow)
         dialog.show()
         qapp.processEvents()
         assert dialog._offer_stop_stale("bind: address already in use")
@@ -291,40 +299,3 @@ def test_busy_port_offers_to_stop_leftover(qapp: QApplication, tmp_path: Path, m
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=2)
-
-
-def test_bind_error_stderr_is_shown(qapp: QApplication, tmp_path: Path, monkeypatch):
-    boxes: list[str] = []
-    monkeypatch.setattr(
-        "forgesync.gui.add_account.QMessageBox.critical",
-        lambda _parent, title, text: boxes.append(f"{title}\n{text}"),
-    )
-    monkeypatch.setattr(
-        "forgesync.gui.add_account.QMessageBox.question",
-        lambda *args, **kwargs: QMessageBox.StandardButton.No,
-    )
-    binary = tmp_path / "rclone"
-    binary.write_text(
-        "#!/bin/sh\n"
-        "echo 'Failed to start auth webserver: listen tcp 127.0.0.1:53682: bind: address already in use' >&2\n"
-        "exit 1\n",
-        encoding="utf-8",
-    )
-    binary.chmod(0o755)
-    store = Store(tmp_path / "config")
-    store.load()
-    dialog = AddAccountDialog(store, str(binary))
-    dialog.show()
-    qapp.processEvents()
-    dialog._google_sign_in()
-    _wait_until(qapp, lambda: "address already in use" in dialog.auth_output.toPlainText() or bool(boxes))
-    assert "address already in use" in dialog.auth_output.toPlainText()
-    dialog.close()
-
-
-def test_check_authorize_smoke_with_fake_binary(tmp_path: Path):
-    module = _load_check_authorize()
-    binary = _fake_rclone(tmp_path / "rclone")
-    code, output = module.run_authorize(str(binary), timeout=3)
-    assert extract_auth_url(output)
-    assert code != 0 or extract_auth_url(output)

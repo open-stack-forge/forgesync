@@ -21,16 +21,18 @@ jobs:
       - name: Install flatpak-builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak flatpak-builder gcc libc6-dev git
           sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - name: Build the bundle
         run: |
           mkdir -p dist-packages
+          bash packaging/build-librclone.sh packaging/librclone.so
+          python3 packaging/check-librclone.py --lib packaging/librclone.so
+          python3 packaging/check-authorize.py
           sudo flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo --install-deps-from=flathub \
             build packaging/ca.openstackforge.ForgeSync.yml
           sudo flatpak build-bundle repo dist-packages/ForgeSync.flatpak ca.openstackforge.ForgeSync
           sudo chown "$USER:$USER" dist-packages/ForgeSync.flatpak
-          python3 packaging/check-authorize.py --rclone build/files/bin/rclone
           sudo python3 packaging/check-flatpak-auth.py --build-dir build --manifest packaging/ca.openstackforge.ForgeSync.yml
       - uses: actions/upload-artifact@v4
         with:

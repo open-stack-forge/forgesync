@@ -8,6 +8,8 @@ dist-packages/
 packaging/payload/
 packaging/nfpm
 packaging/nfpm.yaml
+packaging/librclone.so
+packaging/librclone.h
 build/
 .flatpak-builder/
 repo/

@@ -42,6 +42,7 @@ def test_third_party_notices_cover_vendored_projects():
     notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     for required in (
         "rclone",
+        "librclone.so",
         "Nick Craig-Wood",
         "PySide6-Essentials",
         "PySide6-Addons",
@@ -100,20 +101,24 @@ def test_flatpak_finish_args_allow_authorize():
         "--talk-name=org.freedesktop.portal.Desktop",
         "--talk-name=org.freedesktop.portal.OpenURI",
         "--env=BROWSER=xdg-open",
-        "/app/bin/rclone",
+        "/app/lib/librclone.so",
+        "FORGESYNC_LIBRCLONE",
     ):
         assert required in manifest
     wrapper = (Path(__file__).resolve().parents[1] / "packaging" / "forgesync-wrapper.sh").read_text(encoding="utf-8")
     assert "BROWSER=" in wrapper
     assert "xdg-open" in wrapper
-    from forgesync.desktop_open import open_argv
+    assert "FORGESYNC_LIBRCLONE" in wrapper
+    from forgesync.desktop_open import fallback_open_commands, open_argv
     from forgesync.rclone_cmd import BUNDLED_CANDIDATES
+    from forgesync.rclone_lib import BUNDLED_LIBS
 
-    assert open_argv("http://127.0.0.1:53682/auth", flatpak=True) == [
-        "xdg-open",
-        "http://127.0.0.1:53682/auth",
-    ]
+    target = "https://accounts.google.com/o/oauth2/auth"
+    argv = open_argv(target, flatpak=True)
+    assert argv is not None and argv[0] in {"gio", "xdg-open"}
+    assert fallback_open_commands(target)[0][0] in {"gio", "xdg-open"}
     assert "/app/bin/rclone" in BUNDLED_CANDIDATES
+    assert "/app/lib/librclone.so" in BUNDLED_LIBS
 
 
 def test_nfpm_tarball_uses_goreleaser_arm64_name():

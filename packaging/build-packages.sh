@@ -46,6 +46,10 @@ install_doc_tree() {
 install_doc_tree "$PAYLOAD/opt/forgesync/share/doc"
 install_doc_tree "$PAYLOAD/usr/share/doc/forgesync"
 
+# librclone (c-shared) is the primary rclone runtime. The static binary stays
+# as a fallback when the .so cannot be loaded.
+bash "$ROOT/packaging/build-librclone.sh" "$PAYLOAD/opt/forgesync/lib/librclone.so"
+
 # Official static rclone, so Ubuntu's older package is not used for sync.
 RCLONE_VERSION=1.76.0
 case "$ARCH" in
@@ -74,6 +78,7 @@ cd /
 export PYTHONNOUSERSITE=1
 export PATH="/opt/forgesync/bin:${PATH}"
 export PYTHONPATH="/opt/forgesync/lib${PYTHONPATH:+:$PYTHONPATH}"
+export FORGESYNC_LIBRCLONE="${FORGESYNC_LIBRCLONE:-/opt/forgesync/lib/librclone.so}"
 exec python3 -m forgesync "$@"
 EOF
 chmod 755 "$PAYLOAD/usr/bin/forgesync"
@@ -104,7 +109,7 @@ maintainer: "Open Stack Forge <info@openstackforge.ca>"
 description: |
   Two-way folder sync for Google Drive, OneDrive, and SharePoint.
   ForgeSync watches the local folder and polls the cloud.
-  This package includes rclone ${RCLONE_VERSION} and prefers it over an older copy from the distribution.
+  This package includes rclone ${RCLONE_VERSION} as librclone.so, with the static binary as a fallback.
 vendor: Open Stack Forge
 homepage: https://github.com/open-stack-forge/forgesync
 license: MIT

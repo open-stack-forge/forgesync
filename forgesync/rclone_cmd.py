@@ -96,6 +96,8 @@ def build_drive_config_create(
         token,
         "scope",
         "drive",
+        "config_is_local",
+        "false",
         "--non-interactive",
     ]
     if client_id:
@@ -131,6 +133,8 @@ def build_onedrive_config_create(
         normalized_id,
         "drive_type",
         normalized_type,
+        "config_is_local",
+        "false",
         "--non-interactive",
     ]
     if client_id:
