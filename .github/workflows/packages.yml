@@ -25,6 +25,8 @@ jobs:
         run: bash packaging/build-packages.sh
       - name: Confirm third-party notices in packages
         run: python3 packaging/check-notices.py --notices THIRD_PARTY_NOTICES.md --package-dir dist-packages
+      - name: Confirm packaged rclone authorize prints a URL
+        run: python3 packaging/check-authorize.py --rclone packaging/payload/opt/forgesync/bin/rclone
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:

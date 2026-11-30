@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from forgesync import __version__
+from forgesync.applog import log_line
 from forgesync.autostart import apply_autostart
 from forgesync.config import Store
 from forgesync.paths import config_dir
@@ -47,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     quiet_portal_logs()
     if os.environ.get("FLATPAK_ID"):
         os.environ.setdefault("BROWSER", "xdg-open")
+    log_line(f"ForgeSync {__version__} starting flatpak={bool(os.environ.get('FLATPAK_ID'))}")
     qt_argv = sys.argv if argv is None else ["forgesync", *argv]
     app = QApplication.instance() or QApplication(qt_argv)
     app.setApplicationName("ForgeSync")
@@ -60,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         apply_autostart(True)
 
     window = MainWindow(store)
+    app.aboutToQuit.connect(window.stop_authorize_children)
     minimized = args.minimized or store.settings.start_minimized
     if minimized and window.tray_available:
         window.hide()

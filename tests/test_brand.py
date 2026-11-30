@@ -12,6 +12,9 @@ def test_sources_do_not_use_the_other_product_name():
         "docs",
         "payload",
         "dist-packages",
+        "build",
+        "repo",
+        ".flatpak-builder",
     }
     binary_suffixes = {".png", ".pyc", ".svg", ".so", ".deb", ".rpm", ".whl", ".gz"}
     hits = []

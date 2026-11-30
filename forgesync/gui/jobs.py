@@ -6,8 +6,13 @@ from forgesync.logparse import push_stream
 
 
 class CapturedRun(QObject):
-    """Run rclone once and return stdout and stderr separately."""
+    """Run rclone once and return stdout and stderr separately.
 
+    ``chunk`` fires as bytes arrive so long-running commands such as
+    ``rclone authorize`` can surface a sign-in URL before the process exits.
+    """
+
+    chunk = Signal(str)
     done = Signal(int, str, str)
 
     def __init__(self, argv: list[str], parent: QObject | None = None) -> None:
@@ -15,26 +20,62 @@ class CapturedRun(QObject):
         self.argv = list(argv)
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        self.proc.readyReadStandardOutput.connect(self._read_stdout)
+        self.proc.readyReadStandardError.connect(self._read_stderr)
         self.proc.finished.connect(self._finished)
         self.proc.errorOccurred.connect(self._failed)
         self._sent = False
+        self._stdout = ""
+        self._stderr = ""
+
+    def running(self) -> bool:
+        return self.proc.state() != QProcess.ProcessState.NotRunning
 
     def start(self) -> None:
         program, *args = self.argv
         self.proc.start(program, args)
 
+    def stop(self, wait_ms: int = 5000) -> None:
+        """Terminate the child and wait so it cannot keep port 53682."""
+
+        for signal in (self.chunk, self.done):
+            try:
+                signal.disconnect()
+            except RuntimeError:
+                pass
+        if not self.running():
+            return
+        self.proc.terminate()
+        if not self.proc.waitForFinished(wait_ms):
+            self.proc.kill()
+            self.proc.waitForFinished(2000)
+
+    def _emit_chunk(self, text: str) -> None:
+        if text:
+            self.chunk.emit(text)
+
+    def _read_stdout(self) -> None:
+        text = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
+        self._stdout += text
+        self._emit_chunk(text)
+
+    def _read_stderr(self) -> None:
+        text = bytes(self.proc.readAllStandardError()).decode("utf-8", "replace")
+        self._stderr += text
+        self._emit_chunk(text)
+
     def _finished(self, code: int, _status) -> None:
+        self._read_stdout()
+        self._read_stderr()
         if self._sent:
             return
         self._sent = True
-        out = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
-        err = bytes(self.proc.readAllStandardError()).decode("utf-8", "replace")
-        self.done.emit(int(code), out, err)
+        self.done.emit(int(code), self._stdout, self._stderr)
 
     def _failed(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart and not self._sent:
             self._sent = True
-            self.done.emit(-1, "", "Could not start rclone")
+            self.done.emit(-1, self._stdout, self._stderr or "Could not start rclone")
 
 
 class ProcessRunner(QObject):

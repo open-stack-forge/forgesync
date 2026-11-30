@@ -1,6 +1,8 @@
 #!/bin/sh
-# Flatpak entry point. xdg-open goes through the OpenURI portal; skip Qt
-# portal Settings queries when the session bus is missing (offscreen tests).
+# Flatpak entry point. rclone authorize is at /app/bin/rclone (on PATH).
+# xdg-open goes through org.freedesktop.portal.OpenURI so the host browser
+# can open the localhost:53682 sign-in link. Skip Qt portal Settings queries
+# when the session bus is missing (offscreen tests).
 export BROWSER="${BROWSER:-xdg-open}"
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   extra="qt.qpa.xdgdesktopportal=false;qt.qpa.services=false"

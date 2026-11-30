@@ -30,6 +30,8 @@ jobs:
             build packaging/ca.openstackforge.ForgeSync.yml
           sudo flatpak build-bundle repo dist-packages/ForgeSync.flatpak ca.openstackforge.ForgeSync
           sudo chown "$USER:$USER" dist-packages/ForgeSync.flatpak
+          python3 packaging/check-authorize.py --rclone build/files/bin/rclone
+          sudo python3 packaging/check-flatpak-auth.py --build-dir build --manifest packaging/ca.openstackforge.ForgeSync.yml
       - uses: actions/upload-artifact@v4
         with:
           name: forgesync-flatpak-${{ matrix.arch }}

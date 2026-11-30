@@ -16,7 +16,8 @@ build-options:
     BASEAPP_REMOVE_PYWEBENGINE: "1"
     BASEAPP_DISABLE_NUMPY: "1"
 finish-args:
-  # Sign-in and file transfer. The OAuth callback is a localhost port.
+  # rclone authorize listens on 127.0.0.1:53682. Sharing the network
+  # namespace lets the host browser complete that localhost redirect.
   - --share=network
   # Portals and the system tray need the session bus.
   - --share=ipc
@@ -34,6 +35,8 @@ finish-args:
   - --filesystem=xdg-config/rclone:create
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.Notifications
+  # OpenURI is an interface on org.freedesktop.portal.Desktop. xdg-open in
+  # the sandbox uses that portal to launch the host browser for sign-in.
   - --talk-name=org.freedesktop.portal.Desktop
   - --talk-name=org.freedesktop.portal.OpenURI
   - --talk-name=org.freedesktop.portal.Settings

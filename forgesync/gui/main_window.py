@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         self._filling = False
         self._jobs: list[CapturedRun] = []
         self._lsf: CapturedRun | None = None
+        self._add_dialog: AddAccountDialog | None = None
         self.rclone_bin: str | None = None
 
         self.runner = ProcessRunner(self)
@@ -537,10 +538,25 @@ class MainWindow(QMainWindow):
         open_target(str(path))
 
     def open_add_account(self) -> AddAccountDialog:
+        if self._add_dialog is not None and self._add_dialog.isVisible():
+            self._add_dialog.raise_()
+            self._add_dialog.activateWindow()
+            return self._add_dialog
         dialog = AddAccountDialog(self.store, self.rclone_bin, self)
         dialog.accounts_added.connect(self._accounts_added)
+        dialog.finished.connect(self._add_dialog_finished)
+        self._add_dialog = dialog
         dialog.show()
         return dialog
+
+    def _add_dialog_finished(self) -> None:
+        if self._add_dialog is not None:
+            self._add_dialog.stop_authorize()
+        self._add_dialog = None
+
+    def stop_authorize_children(self) -> None:
+        if self._add_dialog is not None:
+            self._add_dialog.stop_authorize()
 
     def _accounts_added(self, ids: list[str]) -> None:
         self.reload_accounts(ids[0] if ids else None)
@@ -768,6 +784,7 @@ class MainWindow(QMainWindow):
 
     def quit_app(self) -> None:
         self._quitting = True
+        self.stop_authorize_children()
         self._folder_watch.stop()
         if self.runner.running():
             self.runner.stop()
@@ -785,6 +802,7 @@ class MainWindow(QMainWindow):
             self.hide()
             event.ignore()
             return
+        self.stop_authorize_children()
         self._folder_watch.stop()
         event.accept()
 

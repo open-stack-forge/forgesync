@@ -9,6 +9,8 @@ packaging/payload/
 packaging/nfpm
 packaging/nfpm.yaml
 build/
+.flatpak-builder/
+repo/
 .netlify/
 .coverage
 htmlcov/

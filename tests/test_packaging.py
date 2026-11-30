@@ -91,6 +91,31 @@ def test_tracked_sources_use_info_maintainer_email():
     ).read_text(encoding="utf-8")
 
 
+def test_flatpak_finish_args_allow_authorize():
+    manifest = (Path(__file__).resolve().parents[1] / "packaging" / "ca.openstackforge.ForgeSync.yml").read_text(
+        encoding="utf-8"
+    )
+    for required in (
+        "--share=network",
+        "--talk-name=org.freedesktop.portal.Desktop",
+        "--talk-name=org.freedesktop.portal.OpenURI",
+        "--env=BROWSER=xdg-open",
+        "/app/bin/rclone",
+    ):
+        assert required in manifest
+    wrapper = (Path(__file__).resolve().parents[1] / "packaging" / "forgesync-wrapper.sh").read_text(encoding="utf-8")
+    assert "BROWSER=" in wrapper
+    assert "xdg-open" in wrapper
+    from forgesync.desktop_open import open_argv
+    from forgesync.rclone_cmd import BUNDLED_CANDIDATES
+
+    assert open_argv("http://127.0.0.1:53682/auth", flatpak=True) == [
+        "xdg-open",
+        "http://127.0.0.1:53682/auth",
+    ]
+    assert "/app/bin/rclone" in BUNDLED_CANDIDATES
+
+
 def test_nfpm_tarball_uses_goreleaser_arm64_name():
     script = (Path(__file__).resolve().parents[1] / "packaging" / "build-packages.sh").read_text(encoding="utf-8")
     assert 'NFPM_TARBALL_ARCH="arm64"' in script

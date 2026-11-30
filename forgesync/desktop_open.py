@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 
+from forgesync.applog import log_line
+
 
 def open_argv(target: str, *, flatpak: bool | None = None) -> list[str] | None:
     """Return an xdg-open command inside Flatpak, or None when Qt should open it."""
@@ -16,7 +18,9 @@ def open_argv(target: str, *, flatpak: bool | None = None) -> list[str] | None:
     return None
 
 
-def open_target(target: str) -> None:
+def open_target(target: str) -> bool:
+    """Open ``target`` in the host browser or file manager. Return True if a launcher started."""
+
     command = open_argv(target)
     if command is None:
         try:
@@ -29,8 +33,21 @@ def open_target(target: str) -> None:
                 else QDesktopServices.openUrl(QUrl.fromLocalFile(target))
             )
             if opened:
-                return
-        except Exception:
-            pass
+                log_line(f"open via Qt: {target}")
+                return True
+            log_line(f"Qt openUrl returned false for {target}")
+        except Exception as exc:
+            log_line(f"Qt openUrl failed for {target}: {exc}")
         command = ["xdg-open", target]
-    subprocess.Popen(command, start_new_session=True)
+    log_line(f"open via {' '.join(command)}")
+    try:
+        subprocess.Popen(
+            command,
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return True
+    except OSError as exc:
+        log_line(f"open failed for {target}: {exc}")
+        return False
