@@ -3,7 +3,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="${1:-$ROOT/packaging/librclone.so}"
+if [[ $# -ge 1 ]]; then
+  DEST="$1"
+  if [[ "$DEST" != /* ]]; then
+    DEST="$PWD/$DEST"
+  fi
+else
+  DEST="$ROOT/packaging/librclone.so"
+fi
 RCLONE_VERSION="${RCLONE_VERSION:-1.76.0}"
 GO_VERSION="${GO_VERSION:-1.26.11}"
 ARCH="$(uname -m)"
