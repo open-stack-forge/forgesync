@@ -10,14 +10,15 @@ Contact: Open Stack Forge \<info@openstackforge.ca\>
 
 | Component | Where it is shipped | Licence | Copyright |
 | --- | --- | --- | --- |
-| rclone 1.76.0 | `/opt/forgesync/bin/rclone` in `.deb`/`.rpm`; `/app/bin/rclone` in the Flatpak | MIT | Copyright (C) 2012 by Nick Craig-Wood http://www.craig-wood.com/nick/ |
+| rclone 1.76.0 (librclone) | `/opt/forgesync/lib/librclone.so` in `.deb`/`.rpm`; `/app/lib/librclone.so` in the Flatpak | MIT | Copyright (C) 2012 by Nick Craig-Wood http://www.craig-wood.com/nick/ |
+| rclone 1.76.0 (static binary fallback) | `/opt/forgesync/bin/rclone` in `.deb`/`.rpm`; `/app/bin/rclone` in the Flatpak | MIT | Copyright (C) 2012 by Nick Craig-Wood http://www.craig-wood.com/nick/ |
 | PySide6-Essentials | `/opt/forgesync/lib` in `.deb`/`.rpm`; `io.qt.PySide.BaseApp` in the Flatpak | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | Copyright (C) The Qt Company Ltd. and other contributors. Qt for Python Team \<pyside@qt-project.org\> |
 | PySide6-Addons | same as PySide6-Essentials | same | same |
 | shiboken6 | `/opt/forgesync/lib` in `.deb`/`.rpm`; BaseApp in the Flatpak | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | Copyright (C) The Qt Company Ltd. and other contributors. Qt for Python Team \<pyside@qt-project.org\> |
 | Qt libraries used by PySide6 | loaded from those Python packages, or from `org.kde.Platform` in the Flatpak | LGPL-3.0 | Copyright (C) The Qt Company Ltd. and other contributors |
 | watchdog | `/opt/forgesync/lib` in `.deb`/`.rpm`; `/app` in the Flatpak | Apache-2.0 | Copyright the Watchdog authors, including Yesudeep Mangalapilly, Google, Inc., and Mickaël Schoentgen |
 
-The `.deb` and `.rpm` install those Python packages with `pip` into `/opt/forgesync/lib`. The list above is the set of distributions that install produces, other than ForgeSync itself. The Flatpak installs ForgeSync and watchdog into `/app`, takes PySide6 and Qt from the KDE runtime and the PySide BaseApp, and bundles the same rclone 1.76.0 static binary.
+The `.deb` and `.rpm` install those Python packages with `pip` into `/opt/forgesync/lib`. The list above is the set of distributions that install produces, other than ForgeSync itself. The Flatpak installs ForgeSync and watchdog into `/app`, takes PySide6 and Qt from the KDE runtime and the PySide BaseApp, and bundles rclone 1.76.0 as `librclone.so` (with the static binary as a fallback).
 
 CPython itself is not vendored; the packages depend on the system `python3`.
 
@@ -35,9 +36,9 @@ Corresponding source:
 
 To replace the Python libraries in a `.deb` or `.rpm` install, stop ForgeSync and replace the matching directories under `/opt/forgesync/lib` (at least `PySide6/` and `shiboken6/`) with another build of the same Python ABI. `/usr/bin/forgesync` puts `/opt/forgesync/lib` first on `PYTHONPATH`, so the replacement is used on the next launch. You can also run ForgeSync from a source checkout against distribution packages of PySide6 instead of the bundled tree.
 
-To replace rclone in those packages, replace `/opt/forgesync/bin/rclone` with another rclone 1.66 or newer binary.
+To replace rclone in those packages, replace `/opt/forgesync/lib/librclone.so` (and optionally `/opt/forgesync/bin/rclone`) with another rclone 1.66 or newer build.
 
-In the Flatpak, Qt comes from `org.kde.Platform` and PySide6 from `io.qt.PySide.BaseApp`. Source for those runtimes is published through Flathub and KDE (`org.kde.Sdk`, corresponding source refs, and <https://invent.kde.org>). Bundled rclone is `/app/bin/rclone`. Watchdog is the Python package under `/app`. Replacing them means rebuilding the Flatpak or using a locally modified runtime.
+In the Flatpak, Qt comes from `org.kde.Platform` and PySide6 from `io.qt.PySide.BaseApp`. Source for those runtimes is published through Flathub and KDE (`org.kde.Sdk`, corresponding source refs, and <https://invent.kde.org>). Bundled librclone is `/app/lib/librclone.so`; the fallback binary is `/app/bin/rclone`. Watchdog is the Python package under `/app`. Replacing them means rebuilding the Flatpak or using a locally modified runtime.
 
 ## rclone licence (MIT)
 

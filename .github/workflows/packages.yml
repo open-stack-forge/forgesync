@@ -21,10 +21,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build tools for librclone
+        run: sudo apt-get update && sudo apt-get install -y gcc libc6-dev git
       - name: Build deb and rpm
         run: bash packaging/build-packages.sh
       - name: Confirm third-party notices in packages
         run: python3 packaging/check-notices.py --notices THIRD_PARTY_NOTICES.md --package-dir dist-packages
+      - name: Confirm native OAuth loopback and token exchange
+        run: python3 packaging/check-authorize.py
+      - name: Confirm packaged librclone loads
+        run: python3 packaging/check-librclone.py --lib packaging/payload/opt/forgesync/lib/librclone.so
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:

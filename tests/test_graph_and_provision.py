@@ -223,6 +223,7 @@ def test_business_personal_and_google_commands():
     google = build_drive_config_create("rclone", "forgesync_gdrive_cccccccc", '{"access_token":"t"}')
     assert google[4] == "drive"
     assert "--non-interactive" in google
+    assert google[google.index("config_is_local") + 1] == "false"
     authorize = build_authorize_command("rclone", "onedrive", client_id="app", client_secret="secret")
     assert authorize[:3] == ["rclone", "authorize", "onedrive"]
     assert authorize[-1] == "--auth-no-open-browser"

@@ -48,7 +48,7 @@ def rclone_guidance(*, found: bool, version_text: str = "", os_release: str = ""
     if not found:
         command = suggested_install_command(os_release)
         return (
-            "rclone is not installed, so sign-in and sync are unavailable.\n"
+            "rclone is not installed, so two-way sync is unavailable until it is.\n"
             f"{requirement}\n"
             f"Suggested install: {command}"
         )

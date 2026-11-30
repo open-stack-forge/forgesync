@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-from PySide6.QtCore import QThread, QUrl, Signal
-from forgesync.desktop_open import open_target
+from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -15,12 +15,24 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from forgesync.applog import log_line
+from forgesync.authproc import (
+    AUTH_HOST,
+    AUTH_PORT,
+    format_stale_message,
+    is_auth_port_busy,
+    list_authorize_processes,
+    stop_pids,
+    wait_for_port_free,
+)
+from forgesync.desktop_open import open_target
 from forgesync.graph import (
     ADMIN_CONSENT_NOTE,
     DriveInfo,
@@ -36,12 +48,14 @@ from forgesync.graph import (
 )
 from forgesync.graph import ME_PATH
 from forgesync.graph_http import UrllibGraph
+from forgesync.gui.errors import guarded
 from forgesync.gui.jobs import CapturedRun
 from forgesync.models import ConfigError, MicrosoftIdentity, new_id, normalize_name
-from forgesync.oauth import TokenError, access_token_from_blob, extract_auth_url, parse_token_blob, token_from_config_dump
+from forgesync.native_oauth import OAuthLoopback
+from forgesync.oauth import TokenError, access_token_from_blob, parse_token_blob, token_from_config_dump
 from forgesync.present import suggested_local_folder
-from forgesync.provision import assemble_google_account, assemble_microsoft_accounts, google_provision_command, onedrive_provision_commands
-from forgesync.rclone_cmd import build_authorize_command, build_config_delete, build_config_dump
+from forgesync.provision import assemble_google_account, assemble_microsoft_accounts
+from forgesync.rclone_ops import create_drive_remote, create_onedrive_remote, delete_remote_name, dump_config
 
 
 class _CallThread(QThread):
@@ -64,11 +78,12 @@ class AddAccountDialog(QDialog):
 
     accounts_added = Signal(list)
 
-    def __init__(self, store, rclone_bin: str | None, parent=None, graph_factory=None) -> None:
+    def __init__(self, store, rclone_bin: str | None, parent=None, graph_factory=None, oauth_factory=None) -> None:
         super().__init__(parent)
         self.store = store
         self.rclone_bin = rclone_bin
         self._graph_factory = graph_factory or (lambda token: UrllibGraph(token))
+        self._oauth_factory = oauth_factory or OAuthLoopback
         self.setWindowTitle("Add an account")
         self.resize(640, 520)
 
@@ -88,6 +103,14 @@ class AddAccountDialog(QDialog):
         self._tenant_for_review = ""
         self._pending_accounts = []
         self._auth_url = ""
+        self._auth_output = ""
+        self._auth_timer: QTimer | None = None
+        self._auth_job: CapturedRun | None = None
+        self._oauth: OAuthLoopback | None = None
+        self._auth_stopping = False
+        self._auth_busy = False
+        self._auth_callback = None
+        self._auth_retries = 0
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_provider_page())
@@ -99,11 +122,30 @@ class AddAccountDialog(QDialog):
 
         self.status = QLabel("")
         self.status.setWordWrap(True)
+        self.auth_url_edit = QLineEdit()
+        self.auth_url_edit.setReadOnly(True)
+        self.auth_url_edit.setObjectName("authUrl")
+        self.auth_url_edit.setPlaceholderText("The sign-in link appears here so you can copy it if the browser does not open.")
+        copy_url = QPushButton("Copy")
+        copy_url.setObjectName("copyAuthUrl")
+        copy_url.clicked.connect(self._copy_auth_url)
+        self.open_url_button = QPushButton("Open sign-in page")
+        self.open_url_button.clicked.connect(self._open_auth_url)
+        url_row = QHBoxLayout()
+        url_row.addWidget(QLabel("Sign-in link"))
+        url_row.addWidget(self.auth_url_edit, 1)
+        url_row.addWidget(copy_url)
+        url_row.addWidget(self.open_url_button)
+        self.auth_output = QPlainTextEdit()
+        self.auth_output.setReadOnly(True)
+        self.auth_output.setObjectName("authOutput")
+        self.auth_output.setMaximumHeight(96)
+        self.auth_output.setPlaceholderText("Sign-in messages appear here.")
         layout = QVBoxLayout(self)
         layout.addWidget(self.stack, 1)
+        layout.addLayout(url_row)
+        layout.addWidget(self.auth_output)
         layout.addWidget(self.status)
-        if not rclone_bin:
-            self.status.setText("Install rclone before adding an account. The main window lists a command for this system.")
 
     def _build_provider_page(self) -> QWidget:
         page = QWidget()
@@ -118,8 +160,8 @@ class AddAccountDialog(QDialog):
         google_help = QLabel("A Google account and one local folder.")
         ms_help = QLabel("Personal OneDrive, work or school OneDrive, or one or more SharePoint libraries.")
         ms_help.setWordWrap(True)
-        self.google_button.clicked.connect(lambda: self.stack.setCurrentIndex(1))
-        self.microsoft_button.clicked.connect(lambda: self.stack.setCurrentIndex(2))
+        self.google_button.clicked.connect(self._show_google)
+        self.microsoft_button.clicked.connect(self._show_microsoft)
         layout = QVBoxLayout(page)
         layout.addWidget(title)
         layout.addWidget(intro)
@@ -149,11 +191,10 @@ class AddAccountDialog(QDialog):
         self.google_run.setChecked(True)
         sign_in = QPushButton("Sign in with Google")
         sign_in.setObjectName("primary")
-        sign_in.clicked.connect(self._google_sign_in)
+        self.google_sign_in_button = sign_in
+        sign_in.clicked.connect(self._google_sign_in_clicked)
         use_paste = QPushButton("Use pasted token")
         use_paste.clicked.connect(self._google_from_paste)
-        open_url = QPushButton("Open sign-in page")
-        open_url.clicked.connect(self._open_auth_url)
         back = QPushButton("Back")
         back.clicked.connect(lambda: self.stack.setCurrentIndex(0))
         layout = QVBoxLayout(page)
@@ -166,7 +207,6 @@ class AddAccountDialog(QDialog):
         layout.addWidget(self.google_client)
         layout.addWidget(self.google_secret)
         layout.addWidget(sign_in)
-        layout.addWidget(open_url)
         layout.addWidget(self.google_paste)
         layout.addWidget(use_paste)
         layout.addWidget(self.google_run)
@@ -188,13 +228,12 @@ class AddAccountDialog(QDialog):
         self.ms_paste.setPlaceholderText("Paste the token here if the browser step needs it")
         sign_in = QPushButton("Sign in with Microsoft")
         sign_in.setObjectName("primary")
-        sign_in.clicked.connect(self._microsoft_sign_in)
+        self.microsoft_sign_in_button = sign_in
+        sign_in.clicked.connect(self._microsoft_sign_in_clicked)
         use_existing = QPushButton("Continue with the selected sign-in")
         use_existing.clicked.connect(self._use_existing_identity)
         use_paste = QPushButton("Use pasted token")
         use_paste.clicked.connect(self._microsoft_from_paste)
-        open_url = QPushButton("Open sign-in page")
-        open_url.clicked.connect(self._open_auth_url)
         back = QPushButton("Back")
         back.clicked.connect(lambda: self.stack.setCurrentIndex(0))
         note = QLabel(ADMIN_CONSENT_NOTE)
@@ -209,7 +248,6 @@ class AddAccountDialog(QDialog):
         layout.addWidget(self.ms_client)
         layout.addWidget(self.ms_secret)
         layout.addWidget(sign_in)
-        layout.addWidget(open_url)
         layout.addWidget(self.ms_paste)
         layout.addWidget(use_paste)
         layout.addWidget(note)
@@ -294,7 +332,7 @@ class AddAccountDialog(QDialog):
         self.review_run.setChecked(True)
         add = QPushButton("Add selected")
         add.setObjectName("primary")
-        add.clicked.connect(self._commit_microsoft)
+        add.clicked.connect(self._commit_microsoft_clicked)
         back = QPushButton("Back")
         back.clicked.connect(lambda: self.stack.setCurrentIndex(3))
         layout = QVBoxLayout(page)
@@ -313,64 +351,180 @@ class AddAccountDialog(QDialog):
     def _set_status(self, text: str) -> None:
         self.status.setText(text)
 
+    @guarded("Add account")
+    def _show_google(self) -> None:
+        self.stack.setCurrentIndex(1)
+
+    @guarded("Add account")
+    def _show_microsoft(self) -> None:
+        self.stack.setCurrentIndex(2)
+
+    def _copy_auth_url(self) -> None:
+        text = self.auth_url_edit.text().strip() or self._auth_url
+        if not text:
+            self._set_status("The sign-in link appears here after you start sign-in.")
+            return
+        QApplication.clipboard().setText(text)
+        self._set_status("Sign-in link copied.")
+        log_line("copied authorize url")
+
     def _open_auth_url(self) -> None:
-        if self._auth_url:
-            open_target(self._auth_url)
+        if not self._auth_url:
+            self._set_status("The sign-in link appears here after you start sign-in.")
+            return
+        if not open_target(self._auth_url):
+            self._set_status("Could not open the browser. Copy the sign-in link instead.")
+
+    def _present_auth_url(self, url: str) -> None:
+        if self._auth_url == url:
+            return
+        self._auth_url = url
+        self.auth_url_edit.setText(url)
+        log_line(f"authorize url {url}")
+        if open_target(url):
+            self._set_status("Complete sign-in in the browser. If it did not open, copy the link above.")
         else:
-            self._set_status("The sign-in link appears here after rclone starts.")
+            self._set_status("Could not open the browser. Copy the sign-in link above.")
+
+    @guarded("Sign in")
+    def _google_sign_in_clicked(self) -> None:
+        self._google_sign_in()
+
+    @guarded("Sign in")
+    def _microsoft_sign_in_clicked(self) -> None:
+        self._microsoft_sign_in()
 
     def _google_sign_in(self) -> None:
-        self._start_authorize("drive", self.google_client.text().strip(), self.google_secret.text().strip(), self._google_token_ready)
+        self._start_oauth("drive", self.google_client.text().strip(), self.google_secret.text().strip(), self._google_token_ready)
 
     def _microsoft_sign_in(self) -> None:
         self._identity_is_new = True
         self._identity_id = new_id()
-        self._start_authorize(
+        self._start_oauth(
             "onedrive",
             self.ms_client.text().strip(),
             self.ms_secret.text().strip(),
             self._microsoft_token_ready,
         )
 
-    def _start_authorize(self, provider: str, client_id: str, client_secret: str, callback) -> None:
-        if not self.rclone_bin:
-            self._set_status("rclone is not installed.")
+    def _auth_error(self, title: str, detail: str) -> None:
+        text = detail.strip() or "Sign-in did not start."
+        log_line(f"{title}: {text[:2000]}")
+        self._set_status(text.splitlines()[0] if text else text)
+        if text and text not in self.auth_output.toPlainText():
+            self.auth_output.appendPlainText(text)
+        QMessageBox.critical(self, title, text)
+
+    def stop_authorize(self) -> None:
+        """Stop the loopback server (and any leftover rclone authorize child)."""
+
+        if self._auth_timer is not None:
+            self._auth_timer.stop()
+        self._auth_stopping = True
+        if self._oauth is not None:
+            log_line("oauth stop")
+            self._oauth.close()
+            self._oauth = None
+        job = self._auth_job
+        if job is not None:
+            log_line("authorize stop")
+            job.stop()
+            if self._auth_job is job:
+                self._auth_job = None
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.stop_authorize()
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        self.stop_authorize()
+        super().reject()
+
+    def _append_auth_output(self, text: str) -> None:
+        if not text:
             return
+        self._auth_output += text
+        self.auth_output.appendPlainText(text.rstrip("\n"))
+
+    def _offer_stop_stale(self, output: str = "") -> bool:
+        skip = set()
+        if self._auth_job is not None and self._auth_job.proc.processId() > 0:
+            skip.add(int(self._auth_job.proc.processId()))
+        processes = list_authorize_processes(skip_pids=skip)
+        message = format_stale_message(processes, output)
+        log_line(message.splitlines()[0])
+        self._append_auth_output(message)
+        if not processes:
+            QMessageBox.critical(self, "Sign in", message)
+            return False
+        answer = QMessageBox.question(self, "Sign in", message)
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        leftover = stop_pids([item.pid for item in processes])
+        if leftover or not wait_for_port_free():
+            self._auth_error(
+                "Sign in",
+                "Could not stop the leftover rclone process.\n\n" + message,
+            )
+            return False
+        log_line("stopped leftover rclone authorize")
+        return True
+
+    def _ensure_auth_port_free(self) -> bool:
+        self.stop_authorize()
+        if not is_auth_port_busy():
+            return True
+        return self._offer_stop_stale()
+
+    def _start_oauth(self, provider: str, client_id: str, client_secret: str, callback) -> None:
+        if self._auth_busy:
+            return
+        self._auth_busy = True
+        try:
+            self._start_oauth_body(provider, client_id, client_secret, callback)
+        finally:
+            self._auth_busy = False
+
+    def _start_oauth_body(self, provider: str, client_id: str, client_secret: str, callback) -> None:
+        if not self._ensure_auth_port_free():
+            self._set_status(f"Waiting for {AUTH_HOST}:{AUTH_PORT} to be free.")
+            return
+        self._auth_stopping = False
         self._client_id = client_id
         self._client_secret = client_secret
-        argv = build_authorize_command(
-            self.rclone_bin,
-            provider,
-            client_id=client_id,
-            client_secret=client_secret,
-        )
-        job = CapturedRun(argv, self)
-        self._jobs.append(job)
-        job.done.connect(lambda code, out, err, cb=callback: self._authorize_finished(code, out, err, cb))
-        self._set_status("Waiting for the browser sign-in. Use Open sign-in page if it does not appear.")
-        job.start()
+        self._auth_callback = callback
+        self._auth_url = ""
+        self._auth_output = ""
+        self.auth_url_edit.clear()
+        self.auth_output.clear()
+        flow = self._oauth_factory(provider, client_id, client_secret)
+        self._oauth = flow
+        url = flow.authorization_url()
+        self._append_auth_output(f"Waiting for sign-in at {flow.redirect}")
+        self._present_auth_url(url)
+        thread = _CallThread(flow.wait, self)
+        self._thread = thread
+        thread.succeeded.connect(self._oauth_finished)
+        thread.failed.connect(self._oauth_failed)
+        thread.start()
 
-    def _authorize_finished(self, code: int, out: str, err: str, callback) -> None:
-        combined = f"{out}\n{err}"
-        url = extract_auth_url(combined)
-        if url:
-            self._auth_url = url
-            open_target(url)
-        if code != 0 and "{" not in combined:
-            self._set_status(err.strip() or out.strip() or "Sign-in did not finish.")
+    def _oauth_finished(self, token: str) -> None:
+        if self._auth_stopping:
             return
-        try:
-            token = parse_token_blob(combined)
-        except TokenError as exc:
-            self._set_status(str(exc))
+        callback = self._auth_callback
+        if callback is not None:
+            callback(token)
+
+    def _oauth_failed(self, message: str) -> None:
+        if self._auth_stopping:
             return
-        callback(token)
+        self._auth_error("Sign in", message)
 
     def _google_from_paste(self) -> None:
         try:
             token = parse_token_blob(self.google_paste.text())
         except TokenError as exc:
-            self._set_status(str(exc))
+            self._auth_error("Sign in", str(exc))
             return
         self._client_id = self.google_client.text().strip()
         self._client_secret = self.google_secret.text().strip()
@@ -380,7 +534,7 @@ class AddAccountDialog(QDialog):
         try:
             token = parse_token_blob(self.ms_paste.text())
         except TokenError as exc:
-            self._set_status(str(exc))
+            self._auth_error("Sign in", str(exc))
             return
         self._identity_is_new = True
         self._identity_id = new_id()
@@ -397,16 +551,21 @@ class AddAccountDialog(QDialog):
                 armed=self.google_run.isChecked(),
             )
         except ConfigError as exc:
-            self._set_status(str(exc))
+            self._auth_error("Add account", str(exc))
             return
-        command = google_provision_command(
-            self.rclone_bin or "rclone",
-            account,
-            token,
-            client_id=self._client_id,
-            client_secret=self._client_secret,
+        self._run_creates(
+            [
+                lambda: create_drive_remote(
+                    account.remote,
+                    token,
+                    client_id=self._client_id,
+                    client_secret=self._client_secret,
+                    rclone_bin=self.rclone_bin,
+                )
+            ],
+            [account],
+            identity=None,
         )
-        self._run_creates([command], [account], identity=None)
 
     def _microsoft_token_ready(self, token: str) -> None:
         self._token = token
@@ -430,7 +589,7 @@ class AddAccountDialog(QDialog):
         thread = _CallThread(read_profile, self)
         self._thread = thread
         thread.succeeded.connect(self._profile_ready)
-        thread.failed.connect(lambda _message: None)
+        thread.failed.connect(lambda message: self._auth_error("Microsoft account", message))
         thread.start()
 
     def _profile_ready(self, label: str) -> None:
@@ -445,8 +604,8 @@ class AddAccountDialog(QDialog):
             self._set_status("Choose a saved sign-in, or sign in instead.")
             return
         identity = self.store.identity(identity_id)
-        if identity is None or not self.rclone_bin:
-            self._set_status("That sign-in is not available.")
+        if identity is None:
+            self._auth_error("Sign in", "That sign-in is not available.")
             return
         accounts = self.store.accounts_for_identity(identity_id)
         remote = identity.anchor_remote
@@ -456,22 +615,24 @@ class AddAccountDialog(QDialog):
         self._identity_is_new = False
         self._client_id = identity.client_id
         self._client_secret = identity.client_secret
-        job = CapturedRun(build_config_dump(self.rclone_bin), self)
-        self._jobs.append(job)
-        job.done.connect(lambda code, out, err, name=remote: self._dump_ready(code, out, err, name))
         self._set_status("Reading the saved Microsoft token from rclone.")
-        job.start()
 
-    def _dump_ready(self, code: int, out: str, err: str, remote: str) -> None:
-        if code != 0:
-            self._set_status(err.strip() or "Could not read rclone's saved token.")
-            return
+        def read_dump():
+            return dump_config(rclone_bin=self.rclone_bin), remote
+
+        thread = _CallThread(read_dump, self)
+        self._thread = thread
+        thread.succeeded.connect(self._dump_ready)
+        thread.failed.connect(lambda message: self._auth_error("Sign in", message))
+        thread.start()
+
+    def _dump_ready(self, payload) -> None:
+        data, remote = payload
         try:
-            data = json.loads(out)
             token = token_from_config_dump(data, remote)
             self._access = access_token_from_blob(token)
-        except (json.JSONDecodeError, TokenError) as exc:
-            self._set_status(str(exc))
+        except TokenError as exc:
+            self._auth_error("Sign in", str(exc))
             return
         self._token = token
         self._graph = self._graph_factory(self._access)
@@ -549,7 +710,7 @@ class AddAccountDialog(QDialog):
         thread = _CallThread(fn, self)
         self._thread = thread
         thread.succeeded.connect(callback)
-        thread.failed.connect(self._set_status)
+        thread.failed.connect(lambda message: self._auth_error("Microsoft Graph", message))
         thread.start()
         self._set_status("Contacting Microsoft Graph…")
 
@@ -599,6 +760,10 @@ class AddAccountDialog(QDialog):
         row.addWidget(browse)
         return {"widget": widget, "check": box, "name": name, "folder": folder, "drive": drive}
 
+    @guarded("Add account")
+    def _commit_microsoft_clicked(self) -> None:
+        self._commit_microsoft()
+
     def _commit_microsoft(self) -> None:
         picks: list[LibrarySelection] = []
         names: dict[str, str] = {}
@@ -631,7 +796,7 @@ class AddAccountDialog(QDialog):
                 armed=self.review_run.isChecked(),
             )
         except ConfigError as exc:
-            self._set_status(str(exc))
+            self._auth_error("Add account", str(exc))
             return
         identity = None
         if self._identity_is_new:
@@ -645,24 +810,28 @@ class AddAccountDialog(QDialog):
                     client_secret=self._client_secret,
                 )
             except ConfigError as exc:
-                self._set_status(str(exc))
+                self._auth_error("Add account", str(exc))
                 return
-        commands = onedrive_provision_commands(
-            self.rclone_bin or "rclone",
-            accounts,
-            self._token,
-            client_id=self._client_id,
-            client_secret=self._client_secret,
-        )
-        self._run_creates(commands, accounts, identity)
+        creators = []
+        for account in accounts:
+            creators.append(
+                lambda item=account: create_onedrive_remote(
+                    item.remote,
+                    self._token,
+                    drive_id=item.drive_id,
+                    drive_type=item.drive_type,
+                    client_id=self._client_id,
+                    client_secret=self._client_secret,
+                    tenant_url=item.tenant_url,
+                    rclone_bin=self.rclone_bin,
+                )
+            )
+        self._run_creates(creators, accounts, identity)
 
-    def _run_creates(self, commands: list[list[str]], accounts, identity) -> None:
-        if not self.rclone_bin:
-            self._set_status("rclone is not installed.")
-            return
+    def _run_creates(self, commands, accounts, identity) -> None:
         self._pending_accounts = accounts
         self._pending_identity = identity
-        self._create_commands = list(commands)
+        self._create_commands = list(zip((item.remote for item in accounts), commands))
         self._created_remotes = []
         self._create_next()
 
@@ -670,29 +839,33 @@ class AddAccountDialog(QDialog):
         if not self._create_commands:
             self._store_new_accounts()
             return
-        command = self._create_commands.pop(0)
-        remote = command[3]
-        job = CapturedRun(command, self)
-        self._jobs.append(job)
-        job.done.connect(lambda code, out, err, name=remote: self._created(code, out, err, name))
+        remote, creator = self._create_commands.pop(0)
         self._set_status(f"Saving rclone remote {remote}")
-        job.start()
 
-    def _created(self, code: int, out: str, err: str, remote: str) -> None:
-        if code != 0:
-            self._set_status(err.strip() or out.strip() or f"Could not save {remote}")
-            self._rollback_remotes()
-            return
+        def run():
+            creator()
+            return remote
+
+        thread = _CallThread(run, self)
+        self._thread = thread
+        thread.succeeded.connect(self._created)
+        thread.failed.connect(lambda message, name=remote: self._create_failed(name, message))
+        thread.start()
+
+    def _created(self, remote: str) -> None:
         self._created_remotes.append(remote)
         self._create_next()
 
+    def _create_failed(self, remote: str, message: str) -> None:
+        self._auth_error("Add account", message or f"Could not save {remote}")
+        self._rollback_remotes()
+
     def _rollback_remotes(self) -> None:
-        if not self.rclone_bin:
-            return
         for remote in self._created_remotes:
-            job = CapturedRun(build_config_delete(self.rclone_bin, remote), self)
-            self._jobs.append(job)
-            job.start()
+            try:
+                delete_remote_name(remote, rclone_bin=self.rclone_bin)
+            except Exception as exc:
+                log_line(f"rollback {remote}: {exc}")
         self._created_remotes = []
 
     def _store_new_accounts(self) -> None:
@@ -703,7 +876,7 @@ class AddAccountDialog(QDialog):
                 self.store.add_account(account, save=False)
             self.store.save()
         except ConfigError as exc:
-            self._set_status(str(exc))
+            self._auth_error("Add account", str(exc))
             self._rollback_remotes()
             return
         ids = [account.id for account in self._pending_accounts]

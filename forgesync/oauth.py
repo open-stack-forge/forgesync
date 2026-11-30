@@ -7,7 +7,7 @@ _PASTE_RE = re.compile(
     r"Paste the following into your remote machine\s*-+>\s*(.*?)\s*<---\s*End paste",
     re.DOTALL,
 )
-_AUTH_URL_RE = re.compile(r"https?://127\.0\.0\.1:\d+/auth\S*")
+_AUTH_URL_RE = re.compile(r"https?://(?:127\.0\.0\.1|localhost):\d+/auth\S*", re.IGNORECASE)
 
 
 class TokenError(Exception):

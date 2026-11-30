@@ -1,6 +1,6 @@
 # ForgeSync
 
-ForgeSync is a free, open-source Linux desktop app that keeps a local folder in step with Google Drive, OneDrive, or a SharePoint document library. It is a two-way sync client: edits on either side are copied to the other. The window is a PySide6 (Qt) application. [rclone](https://rclone.org/) does the sign-in and the file transfer, using `rclone bisync` for two-way sync. Maintainer: Open Stack Forge \<info@openstackforge.ca\>.
+ForgeSync is a free, open-source Linux desktop app that keeps a local folder in step with Google Drive, OneDrive, or a SharePoint document library. It is a two-way sync client: edits on either side are copied to the other. The window is a PySide6 (Qt) application. Sign-in is native OAuth in ForgeSync (rclone's public client IDs, PKCE, loopback on `127.0.0.1:53682`). File transfer uses [rclone](https://rclone.org/) via `librclone` (`RcloneRPC`), with the rclone binary as a fallback. Maintainer: Open Stack Forge \<info@openstackforge.ca\>.
 
 The screenshots below are rendered offscreen with sample accounts, not a live cloud. Light and dark are both built in, and Preferences can follow the system theme.
 
@@ -21,19 +21,19 @@ The screenshots below are rendered offscreen with sample accounts, not a live cl
 - A system tray menu with status, recent activity, pause or resume, opening a local folder, and quit.
 - An activity feed with marks and relative times.
 - Light, dark, and follow-system themes. The sun/moon control is in the header, and the same choice is in Preferences.
-- Settings in `~/.config/forgesync` (or `$XDG_CONFIG_HOME/forgesync`).
+- Settings in `~/.config/forgesync` (or `$XDG_CONFIG_HOME/forgesync`). Sign-in and launcher events go to `~/.local/state/forgesync/forgesync.log` (or `$XDG_STATE_HOME/forgesync`). The Flatpak writes that log under the sandbox home (`~/.var/app/ca.openstackforge.ForgeSync/`).
 - A login autostart entry when you ask for one.
 - A Conflicts tab for each account. Each row shows the path, both copies’ size and modified time, a text preview, a hex dump for binary files, and a thumbnail for images. Keep mine or Keep cloud replaces the original name even if that file is still there. Keep both restores your copy and names the cloud copy `.kept-cloud` (or `.kept-cloud-1` if that name is taken). Merge as text writes both copies into the original with conflict markers. Resolving updates the files and starts a sync. A count badge appears on the account and on the tray icon.
-- A clear message, with an install command, when rclone is missing or older than 1.66. The `.deb`, `.rpm`, and Flatpak prefer a bundled rclone 1.76.0.
+- A clear message, with an install command, when rclone is missing or older than 1.66. The `.deb`, `.rpm`, and Flatpak ship rclone 1.76.0 as `librclone.so`, with the static binary as a fallback. Add account shows an error dialog (and the log path) on any exception.
 
 ## Requirements
 
 - Linux desktop with Python 3.10 or newer.
-- rclone **1.66 or newer** on `PATH`. Two-way sync and the conflict-copy flags need that version.
-- A browser for the OAuth sign-in rclone opens.
+- rclone **1.66 or newer**, or the bundled `librclone.so`. Two-way sync and the conflict-copy flags need that version.
+- A browser for the HTTPS Google or Microsoft sign-in page.
 - A desktop tray (StatusNotifier / AppIndicator) if you want the tray icon. The window still works without one.
 
-PySide6 is installed with ForgeSync. rclone is a separate program.
+PySide6 is installed with ForgeSync. Packaged builds embed librclone; a source checkout can use rclone on `PATH`.
 
 ## Install
 
@@ -53,7 +53,7 @@ python3 -m pip install --user .
 
 ### .deb and .rpm
 
-`packaging/build-packages.sh` builds installable packages with [nfpm](https://nfpm.goreleaser.com/). The app and its Python libraries, including PySide6 and watchdog, are installed under `/opt/forgesync`, together with the official rclone 1.76.0 static binary. `/usr/bin/forgesync` puts that binary first on `PATH`. The desktop entry and icon land in the usual `/usr/share` locations. A distribution copy of rclone is only recommended, so an older package such as Ubuntu 24.04’s rclone 1.60 is not required and is not used while the bundled binary is present.
+`packaging/build-packages.sh` builds installable packages with [nfpm](https://nfpm.goreleaser.com/). The app and its Python libraries, including PySide6 and watchdog, are installed under `/opt/forgesync`, together with rclone 1.76.0 as `librclone.so` and the official static binary as a fallback. `/usr/bin/forgesync` puts that binary first on `PATH` and points `FORGESYNC_LIBRCLONE` at the `.so`. The desktop entry and icon land in the usual `/usr/share` locations. A distribution copy of rclone is only recommended, so an older package such as Ubuntu 24.04’s rclone 1.60 is not required and is not used while the bundled library or binary is present.
 
 ```bash
 bash packaging/build-packages.sh
@@ -66,9 +66,9 @@ GitHub Actions builds the same packages on every push for x86_64 and aarch64 and
 
 ### Flatpak
 
-`packaging/ca.openstackforge.ForgeSync.yml` builds app id `ca.openstackforge.ForgeSync` on the KDE 6.11 runtime and the PySide BaseApp, so Qt and PySide6 are not copied into the bundle a second time. The module installs rclone 1.76.0 for x86_64 and aarch64, pinned by sha256. The flatpak workflow builds a `.flatpak` bundle on both architectures and uploads them as `forgesync-flatpak-x86_64` and `forgesync-flatpak-aarch64`. It is not published to Flathub.
+`packaging/ca.openstackforge.ForgeSync.yml` builds app id `ca.openstackforge.ForgeSync` on the KDE 6.11 runtime and the PySide BaseApp, so Qt and PySide6 are not copied into the bundle a second time. CI builds `librclone.so` for x86_64 and aarch64 and installs it at `/app/lib/librclone.so`. The official rclone 1.76.0 static zip (pinned by sha256) remains as a fallback at `/app/bin/rclone`. The flatpak workflow builds a `.flatpak` bundle on both architectures and uploads them as `forgesync-flatpak-x86_64` and `forgesync-flatpak-aarch64`. It is not published to Flathub.
 
-The sandbox uses host filesystem access, including `/mnt`, `/media`, and `/run/media`, so a chosen sync folder can sit on an external disk. Sync folders are ordinary directories, and the file watch uses inotify on those directories, so the app needs real filesystem access rather than a portal that only lends one file. `~/.config/forgesync` and `~/.config/rclone` stay on disk. Sign-in opens the browser with `xdg-open` through `org.freedesktop.portal.OpenURI`. Qt reads the system theme through `org.freedesktop.portal.Settings` when a session bus is present, and skips that query when it is not (for example under `QT_QPA_PLATFORM=offscreen`). rclone’s localhost callback is reachable because the app has network access. The tray talks to `org.kde.StatusNotifierWatcher`. Light and dark screenshots are bundled in the AppStream catalog so software centers can show them without a public image URL.
+The sandbox uses host filesystem access, including `/mnt`, `/media`, and `/run/media`, so a chosen sync folder can sit on an external disk. Sync folders are ordinary directories, and the file watch uses inotify on those directories, so the app needs real filesystem access rather than a portal that only lends one file. `~/.config/forgesync` and `~/.config/rclone` stay on disk. Sign-in is native OAuth: ForgeSync opens the Google or Microsoft HTTPS page with `QDesktopServices.openUrl`, then `gio open` / `xdg-open` through `org.freedesktop.portal.OpenURI`, and always shows a copyable link. A loopback server on `127.0.0.1:53682` (rclone's registered redirect) receives the code. The sandbox shares the network namespace so that redirect reaches the app. Qt reads the system theme through `org.freedesktop.portal.Settings` when a session bus is present, and skips that query when it is not (for example under `QT_QPA_PLATFORM=offscreen`). The tray talks to `org.kde.StatusNotifierWatcher`. Light and dark screenshots are bundled in the AppStream catalog so software centers can show them without a public image URL.
 
 A source checkout that is not packaged still expects rclone on `PATH`. Examples:
 
@@ -87,7 +87,7 @@ Start ForgeSync from the application menu or with `forgesync`. `forgesync --mini
 1. Choose **Add account**.
 2. Pick **Google Drive** or **Microsoft OneDrive and SharePoint**.
 3. Choose a display name and a local folder. The folder is created when a sync starts. ForgeSync does not delete that folder when you remove the account.
-4. Sign in. If the browser does not open, use **Open sign-in page**, or paste the JSON token rclone prints.
+4. Sign in. ForgeSync opens the Google or Microsoft HTTPS page in the browser (`QDesktopServices.openUrl`, then `gio open` / `xdg-open`). The sign-in link is always shown so you can copy it if the browser does not appear. A loopback server on `127.0.0.1:53682` receives the redirect. Closing the dialog or quitting the app stops that server. If the port is already in use, ForgeSync offers to stop a leftover rclone authorize process. You can still paste a JSON token if you already have one. Any exception shows an error dialog with the log path.
 5. For Microsoft, choose **My OneDrive** or **A SharePoint site**.
    - My OneDrive lists personal and work drives for that sign-in.
    - A SharePoint site can be found by name or by pasting a URL such as `https://contoso.sharepoint.com/sites/example`. Then pick one or more libraries. Each checked library gets its own local folder.

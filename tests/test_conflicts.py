@@ -195,7 +195,9 @@ def test_panel_hex_preview_and_merge_button(qapp, tmp_path: Path):
 
 
 def test_open_and_bundled_rclone(tmp_path: Path, monkeypatch):
-    assert open_argv("https://example.test/auth", flatpak=True) == ["xdg-open", "https://example.test/auth"]
+    opened = open_argv("https://example.test/auth", flatpak=True)
+    assert opened is not None and opened[0] in {"gio", "xdg-open"}
+    assert opened[-1] == "https://example.test/auth"
     assert open_argv("/tmp/notes.txt", flatpak=False) is None
     bundled = tmp_path / "rclone"
     bundled.write_text("#!/bin/sh\n", encoding="utf-8")

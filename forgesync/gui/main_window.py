@@ -31,6 +31,7 @@ from forgesync.autostart import apply_autostart
 from forgesync.controller import SyncController
 from forgesync.filters import filter_lines, filters_digest
 from forgesync.gui.add_account import AddAccountDialog
+from forgesync.gui.errors import guarded, show_exception
 from forgesync.desktop_open import open_target
 from forgesync.gui.cards import AccountCard, ActivityRow
 from forgesync.gui.conflicts_panel import ConflictsPanel
@@ -62,6 +63,7 @@ class MainWindow(QMainWindow):
         self._filling = False
         self._jobs: list[CapturedRun] = []
         self._lsf: CapturedRun | None = None
+        self._add_dialog: AddAccountDialog | None = None
         self.rclone_bin: str | None = None
 
         self.runner = ProcessRunner(self)
@@ -85,7 +87,7 @@ class MainWindow(QMainWindow):
         self.account_list.currentItemChanged.connect(lambda *_: self._show_selected())
         add_button = QPushButton("Add account")
         add_button.setObjectName("addAccountButton")
-        add_button.clicked.connect(self.open_add_account)
+        add_button.clicked.connect(self._open_add_account_clicked)
         prefs_button = QPushButton("Preferences")
         prefs_button.clicked.connect(self.open_preferences)
 
@@ -233,7 +235,15 @@ class MainWindow(QMainWindow):
             self.banner.hide()
 
     def probe_rclone(self) -> None:
+        from forgesync.rclone_lib import available as librclone_available
+
         found = find_rclone(self.store.settings.rclone_path)
+        if found is None and librclone_available():
+            self.rclone_bin = "librclone"
+            self.controller.rclone_override = "librclone"
+            self.banner.hide()
+            self.refresh_status()
+            return
         guidance = rclone_guidance(found=found is not None, os_release=read_os_release())
         if found is None:
             self.rclone_bin = None
@@ -536,11 +546,35 @@ class MainWindow(QMainWindow):
         path.mkdir(parents=True, exist_ok=True)
         open_target(str(path))
 
-    def open_add_account(self) -> AddAccountDialog:
-        dialog = AddAccountDialog(self.store, self.rclone_bin, self)
-        dialog.accounts_added.connect(self._accounts_added)
-        dialog.show()
-        return dialog
+    @guarded("Add account")
+    def _open_add_account_clicked(self) -> None:
+        self.open_add_account()
+
+    def open_add_account(self) -> AddAccountDialog | None:
+        try:
+            if self._add_dialog is not None and self._add_dialog.isVisible():
+                self._add_dialog.raise_()
+                self._add_dialog.activateWindow()
+                return self._add_dialog
+            bin_path = None if self.rclone_bin == "librclone" else self.rclone_bin
+            dialog = AddAccountDialog(self.store, bin_path, self)
+            dialog.accounts_added.connect(self._accounts_added)
+            dialog.finished.connect(self._add_dialog_finished)
+            self._add_dialog = dialog
+            dialog.show()
+            return dialog
+        except Exception as exc:
+            show_exception(self, "Add account", exc)
+            return self._add_dialog
+
+    def _add_dialog_finished(self) -> None:
+        if self._add_dialog is not None:
+            self._add_dialog.stop_authorize()
+        self._add_dialog = None
+
+    def stop_authorize_children(self) -> None:
+        if self._add_dialog is not None:
+            self._add_dialog.stop_authorize()
 
     def _accounts_added(self, ids: list[str]) -> None:
         self.reload_accounts(ids[0] if ids else None)
@@ -768,6 +802,7 @@ class MainWindow(QMainWindow):
 
     def quit_app(self) -> None:
         self._quitting = True
+        self.stop_authorize_children()
         self._folder_watch.stop()
         if self.runner.running():
             self.runner.stop()
@@ -785,6 +820,7 @@ class MainWindow(QMainWindow):
             self.hide()
             event.ignore()
             return
+        self.stop_authorize_children()
         self._folder_watch.stop()
         event.accept()
 
